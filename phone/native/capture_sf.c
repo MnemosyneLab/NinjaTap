@@ -40,12 +40,13 @@ static const uid_t AID_GRAPHICS = 1003;
 static const gid_t AID_GRAPHICS_GID = 1003;
 static const uint32_t TX_CAPTURE_DISPLAY_BY_ID = 27; /* BpSurfaceComposer::captureDisplayById */
 static const int CAPTURE_TIMEOUT_SECS = 5;
+static const int32_t FENCE_TIMEOUT_MS = 3000;
 
 typedef bool (*fn_set_max_threads_t)(uint32_t);
 typedef void (*fn_start_pool_t)(void);
 typedef AIBinder *(*fn_check_service_t)(const char *);
 typedef int32_t (*fn_read_results_t)(void *results, const void *parcel);
-typedef int32_t (*fn_fence_wait_t)(void *fence, const char *logname);
+typedef int32_t (*fn_fence_wait_t)(void *fence, int32_t timeout_ms);
 typedef AHardwareBuffer *(*fn_to_ahb_t)(void *graphic_buffer);
 typedef void (*fn_dec_strong_t)(const void *refbase, const void *id);
 
@@ -423,14 +424,15 @@ static bool send_response(uint32_t status, const uint8_t *png, uint32_t len) {
     return true;
 }
 
-int ninjatap_capture_worker_main(int64_t display_id) {
-    /* Exit automatically if the parent ninjatap process dies. */
-    prctl(PR_SET_PDEATHSIG, SIGTERM);
-    if (getppid() == 1) {
-        return 1;
-    }
+int ninjatap_capture_worker_main(int64_t display_id, int32_t expected_ppid) {
     signal(SIGPIPE, SIG_IGN);
 
+    /*
+     * Drop credentials BEFORE PR_SET_PDEATHSIG: Linux clears pdeath_signal on
+     * effective UID/GID changes. The parent spawns this worker from a permanent
+     * supervisor thread (never an ephemeral Tokio blocking thread), so SIGTERM
+     * fires strictly when the parent process exits or dies.
+     */
     if (getuid() == 0) {
         if (setresgid(AID_GRAPHICS_GID, AID_GRAPHICS_GID, AID_GRAPHICS_GID) != 0 ||
             setresuid(AID_GRAPHICS, AID_GRAPHICS, AID_GRAPHICS) != 0) {
@@ -439,6 +441,15 @@ int ninjatap_capture_worker_main(int64_t display_id) {
         }
     } else if (getuid() != AID_GRAPHICS && getuid() != 1000) {
         fprintf(stderr, "capture-worker: requires uid 0, 1000, or 1003 (got %d)\n", getuid());
+        return 1;
+    }
+
+    if (prctl(PR_SET_PDEATHSIG, SIGTERM) != 0) {
+        fprintf(stderr, "capture-worker: prctl(PR_SET_PDEATHSIG) failed: %s\n", strerror(errno));
+        return 1;
+    }
+    pid_t ppid = getppid();
+    if ((expected_ppid > 0 && ppid != (pid_t)expected_ppid) || ppid == 1) {
         return 1;
     }
 
@@ -461,7 +472,7 @@ int ninjatap_capture_worker_main(int64_t display_id) {
         (fn_read_results_t)dlsym(libgui, "_ZN7android3gui20ScreenCaptureResults14readFromParcelEPKNS_6ParcelE");
     g_results_vtable = dlsym(libgui, "_ZTVN7android3gui20ScreenCaptureResultsE");
     g_fence_wait =
-        (fn_fence_wait_t)dlsym(libui, "_ZN7android5Fence11waitForeverEPKc");
+        (fn_fence_wait_t)dlsym(libui, "_ZN7android5Fence4waitEi");
     g_to_ahb =
         (fn_to_ahb_t)dlsym(libui, "_ZN7android13GraphicBuffer17toAHardwareBufferEv");
     g_dec_strong =
@@ -578,34 +589,40 @@ int ninjatap_capture_worker_main(int64_t display_id) {
                     st->parcel_status, ferr);
             status = 5;
         } else {
+            int32_t fw = 0;
             if (st->results.fence_or_err) {
-                g_fence_wait(st->results.fence_or_err, "ninjatap");
+                fw = g_fence_wait(st->results.fence_or_err, FENCE_TIMEOUT_MS);
             }
-            AHardwareBuffer *ahb = g_to_ahb(st->results.buffer);
-            AHardwareBuffer_Desc desc;
-            memset(&desc, 0, sizeof(desc));
-            AHardwareBuffer_describe(ahb, &desc);
-            bool format_ok = (desc.format == AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM ||
-                              desc.format == AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM);
-            if (!format_ok || desc.width == 0 || desc.height == 0 || desc.stride < desc.width) {
-                fprintf(stderr, "capture-worker: unsupported buffer %ux%u stride=%u format=%u\n",
-                        desc.width, desc.height, desc.stride, desc.format);
-                status = 6;
+            if (fw != 0) {
+                fprintf(stderr, "capture-worker: fence wait failed/timed out (%d)\n", fw);
+                status = 10;
             } else {
-                void *pixels = NULL;
-                int lrc = AHardwareBuffer_lock(
-                    ahb, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, -1, NULL, &pixels);
-                if (lrc != 0 || !pixels) {
-                    fprintf(stderr, "capture-worker: AHardwareBuffer_lock failed (%d)\n", lrc);
-                    status = 7;
+                AHardwareBuffer *ahb = g_to_ahb(st->results.buffer);
+                AHardwareBuffer_Desc desc;
+                memset(&desc, 0, sizeof(desc));
+                AHardwareBuffer_describe(ahb, &desc);
+                bool format_ok = (desc.format == AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM ||
+                                  desc.format == AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM);
+                if (!format_ok || desc.width == 0 || desc.height == 0 || desc.stride < desc.width) {
+                    fprintf(stderr, "capture-worker: unsupported buffer %ux%u stride=%u format=%u\n",
+                            desc.width, desc.height, desc.stride, desc.format);
+                    status = 6;
                 } else {
-                    if (!encode_rgba_to_png(
-                            (const uint8_t *)pixels, desc.width, desc.height, desc.stride,
-                            &png, &idat, &row_buf, &row_cap)) {
-                        fprintf(stderr, "capture-worker: PNG encode failed\n");
-                        status = 8;
+                    void *pixels = NULL;
+                    int lrc = AHardwareBuffer_lock(
+                        ahb, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, -1, NULL, &pixels);
+                    if (lrc != 0 || !pixels) {
+                        fprintf(stderr, "capture-worker: AHardwareBuffer_lock failed (%d)\n", lrc);
+                        status = 7;
+                    } else {
+                        if (!encode_rgba_to_png(
+                                (const uint8_t *)pixels, desc.width, desc.height, desc.stride,
+                                &png, &idat, &row_buf, &row_cap)) {
+                            fprintf(stderr, "capture-worker: PNG encode failed\n");
+                            status = 8;
+                        }
+                        AHardwareBuffer_unlock(ahb, NULL);
                     }
-                    AHardwareBuffer_unlock(ahb, NULL);
                 }
             }
         }
