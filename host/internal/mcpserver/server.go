@@ -1,0 +1,177 @@
+// Package mcpserver exposes the same phone session as the CLI over stdio.
+package mcpserver
+
+import (
+	"context"
+	"errors"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/MnemosyneLab/NinjaTap/host/internal/gesture"
+	"github.com/MnemosyneLab/NinjaTap/host/internal/session"
+)
+
+const guideURI = "ninjatap://guide"
+
+const instructions = `Control one paired HONOR DNY-NX9. Start with status to check connectivity or screenshot to see the screen.
+Inspect the PNG directly by default. Enable ocr=true only when text coordinates are useful.
+Coordinates are pixels in the latest full frame, measured from the top left.
+Wait for the UI to settle after each action. On rotation_changed or a timeout, take a new screenshot before proceeding. A timed-out action may already have happened.
+Use lock and unlock only when requested. Leave verification, permissions and terms to the user.
+Read the operating guide at ` + guideURI + "."
+
+// Run serves a single stdio client until it disconnects or ctx is cancelled.
+func Run(ctx context.Context, call func(context.Context, session.Request) (session.Result, error), guide string) error {
+	return newServer(call, guide).Run(ctx, &mcp.StdioTransport{})
+}
+
+type tools struct {
+	server *mcp.Server
+	call   func(context.Context, session.Request) (session.Result, error)
+}
+
+func newServer(call func(context.Context, session.Request) (session.Result, error), guide string) *mcp.Server {
+	s := mcp.NewServer(&mcp.Implementation{Name: "ninjatap", Version: session.Version}, &mcp.ServerOptions{Instructions: instructions})
+	s.AddResource(&mcp.Resource{URI: guideURI, Name: "operating_guide", Title: "NinjaTap operating guide", MIMEType: "text/markdown"},
+		func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{
+				URI: guideURI, MIMEType: "text/markdown", Text: guide,
+			}}}, nil
+		})
+
+	t := tools{s, call}
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "screenshot",
+		Description: "Return a full-frame PNG. With ocr=true, also return id (center x, center y) text lines or an OCR warning. Optionally save the same PNG to an absolute .png path. Legacy no_ocr inverts ocr. Supply at most one flag.",
+	}, t.screenshot)
+
+	for name, desc := range map[string]string{
+		"status":         "Check the paired connection and current screen dimensions and rotation without capturing an image.",
+		"back":           "Send Android Back.",
+		"home":           "Go to the Android home screen.",
+		"lock":           "Lock the Android screen and turn off the display.",
+		"unlock":         "Wake and unlock using the PIN configured on the phone.",
+		"read_clipboard": "Read plain text from the phone clipboard. Empty text is a successful read.",
+	} {
+		add(t, name, desc, func(struct{}) session.Request { return session.Request{} })
+	}
+
+	tap := func(p gesture.Point) session.Request {
+		return session.Request{Gesture: gesture.Request{Points: []gesture.Point{p}}}
+	}
+	add(t, "tap", "Tap a button or card. The contact may land a few pixels away.", tap)
+	add(t, "tap_exact", "Tap an exact pixel for small targets or coordinate tests.", tap)
+	add(t, "taps", "Tap 1–32 points in order with short gaps in one gesture. Use only while the layout stays fixed.", func(a tapsArgs) session.Request {
+		return session.Request{Gesture: gesture.Request{Points: a.Points}}
+	})
+	add(t, "long_press", "Press a point for about ms milliseconds (1–10000) and lift.", func(a pressArgs) session.Request {
+		return session.Request{Gesture: gesture.Request{Points: []gesture.Point{{X: a.X, Y: a.Y}}, MS: a.MS}}
+	})
+	add(t, "hold_drag", "Hold the start for about ms milliseconds (default 500, range 1–10000), then drag without lifting. Start at least 140 px from either side. Useful for selecting text.", func(a holdArgs) session.Request {
+		req := stroke(a.strokeArgs)
+		req.Gesture.MS = gesture.HoldDragMS
+		if a.MS != nil {
+			req.Gesture.MS = *a.MS
+		}
+		return req
+	})
+	add(t, "drag", "Drag to the exact end point, settle, then lift.", stroke)
+	add(t, "slow_drag", "Scroll slowly, lifting while still moving at the end point.", stroke)
+	add(t, "flick", "Accelerate and lift quickly for paging or flinging.", stroke)
+	add(t, "pinch", "Pinch or spread around (cx, cy). Gaps are finger distances in pixels. Keep both contacts on screen.", func(a pinchArgs) session.Request {
+		return session.Request{Gesture: gesture.Request{Points: []gesture.Point{{X: a.CX, Y: a.CY}}, StartGap: a.StartGap, EndGap: a.EndGap}}
+	})
+	add(t, "write_clipboard", "Replace the phone clipboard with text. Long-press the field and choose Paste separately.", func(a clipboardArgs) session.Request {
+		return session.Request{Text: a.Text}
+	})
+	add(t, "pull", "Download an existing file under /sdcard to an unused local file path.", transfer)
+	add(t, "push", "Upload a local file to an unused path under /sdcard in an existing directory.", transfer)
+	return s
+}
+
+type screenshotArgs struct {
+	Path  string `json:"path,omitempty"`
+	OCR   *bool  `json:"ocr,omitempty"`
+	NoOCR *bool  `json:"no_ocr,omitempty"`
+}
+
+func (t tools) screenshot(ctx context.Context, _ *mcp.CallToolRequest, a screenshotArgs) (*mcp.CallToolResult, any, error) {
+	if a.OCR != nil && a.NoOCR != nil {
+		return nil, nil, errors.New("ocr and no_ocr are mutually exclusive")
+	}
+	ocr := (a.OCR != nil && *a.OCR) || (a.NoOCR != nil && !*a.NoOCR)
+	res, err := t.call(ctx, session.Request{Name: "screenshot", Path: a.Path, OCR: ocr})
+	if err != nil {
+		return nil, nil, err
+	}
+	var content []mcp.Content
+	if res.Text != "" {
+		content = append(content, &mcp.TextContent{Text: res.Text})
+	}
+	content = append(content, &mcp.ImageContent{Data: res.PNG, MIMEType: "image/png"})
+	return &mcp.CallToolResult{Content: content}, nil, nil
+}
+
+// Typed inputs let the SDK validate required parameters before any phone action.
+// Return raw text, including empty clipboard reads, without JSON string quoting.
+func add[T any](t tools, name, description string, decode func(T) session.Request) {
+	tool := &mcp.Tool{Name: name, Description: description}
+	if name == "status" || name == "read_clipboard" {
+		tool.Annotations = &mcp.ToolAnnotations{ReadOnlyHint: true}
+	}
+	mcp.AddTool(t.server, tool, func(ctx context.Context, _ *mcp.CallToolRequest, args T) (*mcp.CallToolResult, any, error) {
+		req := decode(args)
+		req.Name = name
+		res, err := t.call(ctx, req)
+		if err != nil {
+			return nil, nil, err
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: res.Text}}}, nil, nil
+	})
+}
+
+type tapsArgs struct {
+	Points []gesture.Point `json:"points"`
+}
+
+type pressArgs struct {
+	X  int `json:"x"`
+	Y  int `json:"y"`
+	MS int `json:"ms"`
+}
+
+type strokeArgs struct {
+	X1 int `json:"x1"`
+	Y1 int `json:"y1"`
+	X2 int `json:"x2"`
+	Y2 int `json:"y2"`
+}
+
+func stroke(a strokeArgs) session.Request {
+	return session.Request{Gesture: gesture.Request{Points: []gesture.Point{{X: a.X1, Y: a.Y1}, {X: a.X2, Y: a.Y2}}}}
+}
+
+type holdArgs struct {
+	strokeArgs
+	MS *int `json:"ms,omitempty"`
+}
+
+type pinchArgs struct {
+	CX       int `json:"cx"`
+	CY       int `json:"cy"`
+	StartGap int `json:"start_gap"`
+	EndGap   int `json:"end_gap"`
+}
+
+type clipboardArgs struct {
+	Text string `json:"text"`
+}
+
+type transferArgs struct {
+	Local  string `json:"local_path"`
+	Remote string `json:"remote_path"`
+}
+
+func transfer(a transferArgs) session.Request {
+	return session.Request{LocalPath: a.Local, RemotePath: a.Remote}
+}

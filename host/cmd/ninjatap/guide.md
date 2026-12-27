@@ -4,11 +4,13 @@
 
 ## 默认操作循环
 
-1. 用 `ninjatap screenshot /tmp/ninjatap-screen.png` 获得 PNG。需要用文字定位按钮、输入框、菜单和文件名时，用 `ninjatap screenshot --ocr /tmp/ninjatap-screen.png` 或在 MCP 调用里传 `ocr: true`，可得到每条可读文字的中心坐标。图标、缩略图、截图内的文字和识别不清的标签用 PNG 确认。
-2. 根据最新画面选择一个目标，普通按钮和卡片优先用 `ninjatap tap X Y`。小目标、贴近其他控件的目标或点位测试才用 `tap_exact`。坐标取自当前方向的原图，原点在左上角。桌面应用点图标本体，OCR 给出的应用名通常在图标下方。
+只检查连接时运行 `ninjatap --json status`，无需截图。服务返回 `screen_off` 表示连接成功但屏幕未亮。
+
+1. 在私有临时目录中用 `ninjatap --json screenshot frame.png` 保存当前画面，直接看 PNG，并记下 JSON 中的 `rotation`。默认不做 OCR。需要辅助定位文字时用 `ninjatap screenshot --ocr frame.png` 或在 MCP 调用里传 `ocr: true`，获得每条可读文字的中心坐标。
+2. 根据最新画面选择一个目标，普通按钮和卡片优先用 `ninjatap --rotation N tap X Y`，其中 N 是截图的方向值。小目标、贴近其他控件的目标或点位测试才用 `tap_exact`。坐标取自当前方向的原图，原点在左上角。桌面应用点图标本体，OCR 给出的应用名通常在图标下方。
 3. 等当前操作返回、页面稳定后再截图，确认结果再继续。连续几点只有在键盘布局或控件位置保持稳定时才用 `taps X1 Y1 X2 Y2 ...`。
 
-普通截图默认不调用 OCR。显式开启 OCR 后，如果识别失败，仍会得到 PNG 和识别失败提示；CLI 会继续保存图片。
+若看到的是等比缩小的完整预览，可在手势前加 `--rotation N --view 宽x高`，按预览像素给坐标与双指间距。不要用于带边框或裁剪过的图片。OCR 坐标已经是原图像素，无需换算。显式开启 OCR 后，如果识别失败，仍会得到 PNG 和提示。
 
 ## 导航和触控
 

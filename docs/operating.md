@@ -1,6 +1,6 @@
 # 操作这台手机
 
-CLI 和 MCP 的通用操作见 [Agent 操作指南](../host/ninjatap/guide.md)。这里记录这台 HONOR DNY-NX9 的实测细节。另见 [设计](design/NinjaTap.md) 和 [触控实测](devices/DNY-NX9.md)。
+CLI 和 MCP 的通用操作见 [Agent 操作指南](../host/cmd/ninjatap/guide.md)。这里记录这台 HONOR DNY-NX9 的实测细节。另见 [设计](design/NinjaTap.md) 和 [触控实测](devices/DNY-NX9.md)。
 
 竖屏截图是 1264×2736，横屏截图是 2736×1264，坐标原点都在当前画面的左上角。下文的实测坐标取自竖屏。工具报错就停，不要接着编下一个坐标。`screen_off` 表示屏幕灭了，此时截图和触控会被拒绝。已在手机设置 PIN 时，可以用 `unlock` 请求解锁。
 

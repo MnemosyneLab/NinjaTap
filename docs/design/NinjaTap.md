@@ -31,14 +31,22 @@ App 包名 `com.ninjatap.player`。界面上设置端口、令牌和绑定地址
 
 ## 2. 电脑
 
-MCP 服务走 stdio，给本机 Agent 用。CLI 和 MCP 共享 HTTPS 客户端，配置项是 `NINJATAP_URL`、`NINJATAP_SECRET` 和 `NINJATAP_TLS_FINGERPRINT`。客户端在发送 Bearer 令牌前校验证书指纹。MCP 的标准输出只放 MCP 消息。Cursor 记下的是连上时的工具列表，重载步骤见 [README](../../README.md)。
+Go 入口在 `host/cmd/ninjatap`。CLI 和 `ninjatap mcp` 共用 `internal/session`。其中 `internal/phone` 负责 HTTPS 和文件传输，`internal/gesture` 生成手势，`internal/vision` 提供可选的本机识别。`internal/mcpserver` 通过 Go MCP SDK 提供 stdio 服务，标准输出只放 MCP 消息。命令行和 MCP 资源 `ninjatap://guide` 读取同一份内嵌指南。
+
+配置项是 `NINJATAP_URL`、`NINJATAP_SECRET` 和 `NINJATAP_TLS_FINGERPRINT`。客户端在发送 Bearer 令牌前校验证书指纹，拒绝重定向。安装和配对见 [README](../../README.md)。
+
+MCP 会话沿用最新成功截图的方向。同一会话的截图请求互斥，避免较慢的识别覆盖较新的方向。CLI 每次启动是独立会话。手势默认先读取当前方向，也可显式传入 `--rotation` 指定截图时的方向。播放器会在注入前再次比对。CLI 的 `--view` 仅将等比缩小的完整预览坐标换回原图像素，之后与 MCP 使用相同的轨迹校验。
 
 工具：
 
 | 工具 | 作用 |
 | --- | --- |
+| `status` | 通过配对连接读取方向和尺寸。灭屏时报告 `screen_off`，不会唤醒设备 |
 | `screenshot` | 默认返回全帧 PNG；显式开启 OCR 时附上每个可读字符串的 id 和中心点。可再写到一个绝对路径 |
-| `tap` | 点一个像素 |
+| `tap`、`tap_exact` | 普通点击每个轴最多偏移 4 像素，精确点击固定在指定像素 |
+| `back`、`home` | 返回和回到桌面 |
+| `lock`、`unlock` | 锁屏或请求手机使用本机保存的 PIN 解锁 |
+| `pull`、`push` | 与共享存储流式互传文件，保护已有目标 |
 | `taps` | 按顺序点多个像素，一次注入。每下重抽，中间空大约几十毫秒 |
 | `long_press` | 按住大约给定的毫秒数 |
 | `hold_drag` | 在起点停大约 `ms` 毫秒，不传则大约 500，不抬手，再拖到终点 |
@@ -49,7 +57,7 @@ MCP 服务走 stdio，给本机 Agent 用。CLI 和 MCP 共享 HTTPS 客户端�
 | `read_clipboard` | 读取剪贴板里的纯文本 |
 | `write_clipboard` | 把一段文字写入剪贴板，不粘贴到输入框 |
 
-文字识别在这台 Mac 上用 Vision 读全图，不缩放。Agent 自己看图和文字，自己决定点哪里。在这台机器上怎么点、怎么翻页，见 [操作这台手机](../operating.md)。
+Agent 默认直接看图。显式开启文字识别后，Mac 通过 cgo 调用 Vision 在内存里读原图。在这台机器上怎么点、怎么翻页，见 [操作这台手机](../operating.md)。
 
 轨迹在调用这些工具时生成。点击大约 60ms，落点可以偏几个像素。`taps` 把多下这样的点击放进同一次注入，两下之间再空 40 到 110 毫秒，每下的接触分开重抽。一次最多 32 个点。长按时长偏开大约 8%，点会漂几个像素。按住再拖先在起点停大约 `ms` 毫秒，不传则大约 500，时长偏开大约 8%。手指不抬，再沿一条小弧拖到终点，停一下再抬。起点离左右边缘不到 140 像素就不会播放。拖动是一条小弧，先慢后快，再在终点停大约半秒。慢拖也是一条小弧，全程都在移动，抬手时大约 115px/s。快甩大约 250ms，速度逐渐加上去，最后一帧仍在快速移动时抬手。缩放不接收角度，角度、中心漂移和速度每次重抽，起止间距是给定的两个数。同一次操作每次的序列不同。
 

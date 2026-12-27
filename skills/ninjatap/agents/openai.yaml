@@ -1,0 +1,4 @@
+interface:
+  display_name: "NinjaTap"
+  short_description: "通过局域网操作已配对的荣耀手机，查看屏幕、执行手势和传输文件"
+  default_prompt: "用 $ninjatap 检查手机能否连接，告诉我屏幕状态。"
