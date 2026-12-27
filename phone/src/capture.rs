@@ -9,8 +9,10 @@
 //! a thread that lives as long as `ninjatap` itself. Child processes are spawned with a
 //! cleared environment so secrets (`NINJATAP_SECRET`, TLS paths, screen socket) are never
 //! inherited. Every pipe read/write, supervisor reply wait, child reap, and fallback
-//! invocation enforces a hard monotonic deadline via `rustix::event::poll` so a wedged
-//! child can never strand the HTTP capture semaphore.
+//! invocation enforces a hard monotonic deadline via `rustix::event::poll`. Expired or
+//! cancelled requests are dropped before execution, and any child that does not exit
+//! immediately after `SIGKILL` is handed to a periodic deferred reaper so zombies cannot
+//! accumulate.
 
 use std::io::{self, Read};
 #[cfg(any(target_os = "android", test))]
@@ -20,7 +22,10 @@ use std::process::{Child, Command, Stdio};
 #[cfg(any(target_os = "android", test))]
 use std::process::{ChildStdin, ChildStdout};
 #[cfg(any(target_os = "android", test))]
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, OnceLock};
+#[cfg(any(target_os = "android", test))]
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rustix::event::{poll, PollFd, PollFlags, Timespec};
@@ -42,6 +47,7 @@ const NATIVE_BUDGET: Duration = Duration::from_secs(8);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 const FALLBACK_TIMEOUT: Duration = Duration::from_secs(6);
 const REAP_TIMEOUT: Duration = Duration::from_millis(500);
+const REAPER_POLL_INTERVAL: Duration = Duration::from_millis(200);
 const FALLBACK_ENV_ALLOWLIST: &[&str] = &[
     "ANDROID_ROOT",
     "ANDROID_DATA",
@@ -57,7 +63,10 @@ pub enum CaptureError {
 
 #[cfg(target_os = "android")]
 extern "C" {
-    fn ninjatap_capture_worker_main(display_id: i64, expected_ppid: std::ffi::c_int) -> std::ffi::c_int;
+    fn ninjatap_capture_worker_main(
+        display_id: i64,
+        expected_ppid: std::ffi::c_int,
+    ) -> std::ffi::c_int;
 }
 
 pub fn run_worker(expected_ppid: i32) -> i32 {
@@ -134,19 +143,19 @@ fn run_stdout_command_with_timeout(
     let mut stdout = match child.stdout.take() {
         Some(stdout) => stdout,
         None => {
-            let _ = kill_and_reap_bounded(child, REAP_TIMEOUT);
+            kill_and_reap(child);
             return Err(format!("missing stdout for {program}"));
         }
     };
     if let Err(e) = set_nonblocking(&stdout) {
-        let _ = kill_and_reap_bounded(child, REAP_TIMEOUT);
+        kill_and_reap(child);
         return Err(format!("nonblocking stdout: {e}"));
     }
 
     let bytes = match read_to_end_deadline(&mut stdout, MAX_PNG_BYTES, deadline) {
         Ok(bytes) => bytes,
         Err(err) => {
-            let _ = kill_and_reap_bounded(child, REAP_TIMEOUT);
+            kill_and_reap(child);
             return Err(err);
         }
     };
@@ -160,7 +169,6 @@ fn run_stdout_command_with_timeout(
 
 #[cfg(target_os = "android")]
 fn native_png() -> Result<Vec<u8>, String> {
-    use std::sync::OnceLock;
     static SUPERVISOR: OnceLock<Result<Supervisor, String>> = OnceLock::new();
     let supervisor = SUPERVISOR
         .get_or_init(|| {
@@ -203,33 +211,94 @@ struct WorkerTimeouts {
 }
 
 #[cfg(any(target_os = "android", test))]
+struct CaptureRequest {
+    reply: mpsc::Sender<Result<Vec<u8>, String>>,
+    deadline: Instant,
+    cancelled: Arc<AtomicBool>,
+}
+
+#[cfg(any(target_os = "android", test))]
+impl CaptureRequest {
+    fn is_expired(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire) || Instant::now() >= self.deadline
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+struct CancelOnDrop {
+    cancelled: Arc<AtomicBool>,
+    armed: bool,
+}
+
+#[cfg(any(target_os = "android", test))]
+impl CancelOnDrop {
+    fn new(cancelled: Arc<AtomicBool>) -> Self {
+        Self {
+            cancelled,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        if self.armed {
+            self.cancelled.store(true, Ordering::Release);
+        }
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
 struct Supervisor {
-    tx: mpsc::Sender<mpsc::Sender<Result<Vec<u8>, String>>>,
-    reply_timeout: Duration,
+    tx: mpsc::SyncSender<CaptureRequest>,
+    timeouts: WorkerTimeouts,
 }
 
 #[cfg(any(target_os = "android", test))]
 impl Supervisor {
     fn start(spec: WorkerSpec, timeouts: WorkerTimeouts) -> Result<Self, String> {
-        let (tx, rx) = mpsc::channel::<mpsc::Sender<Result<Vec<u8>, String>>>();
+        // Queue capacity of 1 prevents unbounded request pile-up if the supervisor stalls.
+        let (tx, rx) = mpsc::sync_channel::<CaptureRequest>(1);
         std::thread::Builder::new()
             .name("capture-supervisor".into())
             .spawn(move || supervisor_loop(spec, timeouts, rx))
             .map_err(|e| format!("spawn supervisor thread: {e}"))?;
-        Ok(Self {
-            tx,
-            reply_timeout: timeouts.reply,
-        })
+        Ok(Self { tx, timeouts })
     }
 
     fn capture(&self) -> Result<Vec<u8>, String> {
         let (reply_tx, reply_rx) = mpsc::channel();
-        self.tx
-            .send(reply_tx)
-            .map_err(|_| "capture supervisor thread exited".to_string())?;
-        match reply_rx.recv_timeout(self.reply_timeout) {
-            Ok(result) => result,
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let mut cancel_guard = CancelOnDrop::new(Arc::clone(&cancelled));
+        let now = Instant::now();
+        let deadline = now + self.timeouts.budget.min(self.timeouts.reply);
+        let request = CaptureRequest {
+            reply: reply_tx,
+            deadline,
+            cancelled,
+        };
+        match self.tx.try_send(request) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(_)) => {
+                return Err("capture supervisor busy".to_string());
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                return Err("capture supervisor thread exited".to_string());
+            }
+        }
+        match reply_rx.recv_timeout(self.timeouts.reply) {
+            Ok(result) => {
+                cancel_guard.disarm();
+                result
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => {
+                // `cancel_guard` marks the request cancelled on drop so the supervisor
+                // skips it instead of running stale work after the caller gave up.
                 Err("capture supervisor timed out waiting for reply".to_string())
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -243,44 +312,42 @@ impl Supervisor {
 fn supervisor_loop(
     spec: WorkerSpec,
     timeouts: WorkerTimeouts,
-    rx: mpsc::Receiver<mpsc::Sender<Result<Vec<u8>, String>>>,
+    rx: mpsc::Receiver<CaptureRequest>,
 ) {
     let mut worker: Option<Worker> = None;
-    let mut orphans: Vec<Child> = Vec::new();
-    while let Ok(reply) = rx.recv() {
-        reap_orphans(&mut orphans);
-        let result = run_supervised_capture(&mut worker, &mut orphans, &spec, timeouts);
-        let _ = reply.send(result);
+    while let Ok(req) = rx.recv() {
+        if req.is_expired() {
+            continue;
+        }
+        let result = run_supervised_capture(&mut worker, &spec, timeouts, &req);
+        if !req.is_expired() {
+            let _ = req.reply.send(result);
+        }
     }
-    if let Some(w) = worker.take() {
-        w.retire(&mut orphans);
-    }
-    reap_orphans(&mut orphans);
-}
-
-#[cfg(any(target_os = "android", test))]
-fn reap_orphans(orphans: &mut Vec<Child>) {
-    orphans.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
+    drop(worker);
 }
 
 #[cfg(any(target_os = "android", test))]
 fn run_supervised_capture(
     slot: &mut Option<Worker>,
-    orphans: &mut Vec<Child>,
     spec: &WorkerSpec,
     timeouts: WorkerTimeouts,
+    req: &CaptureRequest,
 ) -> Result<Vec<u8>, String> {
-    let overall_deadline = Instant::now() + timeouts.budget;
+    let overall_deadline = req.deadline;
     let mut last_err = String::new();
     for attempt in 0..2 {
+        if req.is_expired() {
+            return Err("capture request expired before execution".to_string());
+        }
         let now = Instant::now();
-        if now >= overall_deadline {
+        let remaining = overall_deadline.saturating_duration_since(now);
+        if remaining.is_zero() {
             break;
         }
-        let remaining = overall_deadline - now;
         if slot.is_none() {
             let handshake_deadline = now + remaining.min(timeouts.handshake);
-            match Worker::spawn(spec, handshake_deadline, orphans) {
+            match Worker::spawn(spec, handshake_deadline) {
                 Ok(w) => *slot = Some(w),
                 Err(err) => {
                     last_err = err;
@@ -289,24 +356,25 @@ fn run_supervised_capture(
                 }
             }
         }
+        if req.is_expired() {
+            *slot = None;
+            return Err("capture request expired after worker start".to_string());
+        }
         let now = Instant::now();
-        if now >= overall_deadline {
-            if let Some(w) = slot.take() {
-                w.retire(orphans);
-            }
+        let remaining = overall_deadline.saturating_duration_since(now);
+        if remaining.is_zero() {
+            *slot = None;
             last_err = "capture request exceeded overall time budget".to_string();
             break;
         }
-        let capture_deadline = now + (overall_deadline - now).min(timeouts.capture);
+        let capture_deadline = now + remaining.min(timeouts.capture);
         match slot.as_mut().unwrap().capture(capture_deadline) {
             Ok(bytes) => return Ok(bytes),
             Err(err) => {
                 last_err = err;
                 // Kill and bounded-reap the dead/hung worker before optional respawn.
-                if let Some(w) = slot.take() {
-                    w.retire(orphans);
-                }
-                if attempt == 0 && Instant::now() >= overall_deadline {
+                *slot = None;
+                if attempt == 0 && req.is_expired() {
                     break;
                 }
             }
@@ -328,7 +396,7 @@ struct Worker {
 
 #[cfg(any(target_os = "android", test))]
 impl Worker {
-    fn spawn(spec: &WorkerSpec, deadline: Instant, orphans: &mut Vec<Child>) -> Result<Self, String> {
+    fn spawn(spec: &WorkerSpec, deadline: Instant) -> Result<Self, String> {
         let mut cmd = Command::new(&spec.program);
         cmd.args(&spec.args)
             .env_clear()
@@ -344,39 +412,29 @@ impl Worker {
         let stdin = match child.stdin.take() {
             Some(s) => s,
             None => {
-                if let Some(straggler) = kill_and_reap_bounded(child, REAP_TIMEOUT) {
-                    orphans.push(straggler);
-                }
+                kill_and_reap(child);
                 return Err("missing worker stdin".to_string());
             }
         };
         let mut stdout = match child.stdout.take() {
             Some(s) => s,
             None => {
-                if let Some(straggler) = kill_and_reap_bounded(child, REAP_TIMEOUT) {
-                    orphans.push(straggler);
-                }
+                kill_and_reap(child);
                 return Err("missing worker stdout".to_string());
             }
         };
         if let Err(e) = set_nonblocking(&stdin).and_then(|()| set_nonblocking(&stdout)) {
-            if let Some(straggler) = kill_and_reap_bounded(child, REAP_TIMEOUT) {
-                orphans.push(straggler);
-            }
+            kill_and_reap(child);
             return Err(format!("set nonblocking pipes: {e}"));
         }
 
         let mut magic = [0u8; 4];
         if let Err(e) = read_exact_deadline(&mut stdout, &mut magic, deadline) {
-            if let Some(straggler) = kill_and_reap_bounded(child, REAP_TIMEOUT) {
-                orphans.push(straggler);
-            }
+            kill_and_reap(child);
             return Err(format!("worker handshake failed: {e}"));
         }
         if magic != READY_MAGIC {
-            if let Some(straggler) = kill_and_reap_bounded(child, REAP_TIMEOUT) {
-                orphans.push(straggler);
-            }
+            kill_and_reap(child);
             return Err(format!("unexpected worker handshake: {magic:?}"));
         }
         Ok(Self {
@@ -394,15 +452,6 @@ impl Worker {
         write_all_deadline(stdin, b"C", deadline).map_err(|e| format!("worker write: {e}"))?;
         read_framed_png_deadline(&mut self.stdout, deadline)
     }
-
-    fn retire(mut self, orphans: &mut Vec<Child>) {
-        drop(self.stdin.take());
-        if let Some(child) = self.child.take() {
-            if let Some(straggler) = kill_and_reap_bounded(child, REAP_TIMEOUT) {
-                orphans.push(straggler);
-            }
-        }
-    }
 }
 
 #[cfg(any(target_os = "android", test))]
@@ -410,14 +459,20 @@ impl Drop for Worker {
     fn drop(&mut self) {
         drop(self.stdin.take());
         if let Some(child) = self.child.take() {
-            let _ = kill_and_reap_bounded(child, REAP_TIMEOUT);
+            kill_and_reap(child);
         }
     }
 }
 
-/// Sends SIGKILL and waits up to `wait_limit` for the child to exit so a D-state
-/// process can never stall the supervisor thread. Returns `Some(child)` if the child
-/// has not yet been reaped so the caller can opportunistically `try_wait()` later.
+/// Sends SIGKILL and waits up to `REAP_TIMEOUT` for the child to exit. If the child
+/// is still alive (e.g. kernel D-state), hands it to the global periodic deferred
+/// reaper so it is reaped without stalling the caller or leaking a zombie.
+fn kill_and_reap(child: Child) {
+    if let Some(straggler) = kill_and_reap_bounded(child, REAP_TIMEOUT) {
+        enqueue_deferred_reap(straggler);
+    }
+}
+
 fn kill_and_reap_bounded(mut child: Child, wait_limit: Duration) -> Option<Child> {
     let _ = child.kill();
     let deadline = Instant::now() + wait_limit;
@@ -434,19 +489,73 @@ fn kill_and_reap_bounded(mut child: Child, wait_limit: Duration) -> Option<Child
     }
 }
 
-fn wait_with_deadline(mut child: Child, deadline: Instant) -> Result<std::process::ExitStatus, String> {
+struct DeferredReaper {
+    tx: mpsc::Sender<Child>,
+}
+
+impl DeferredReaper {
+    fn start(poll_interval: Duration) -> Option<Self> {
+        let (tx, rx) = mpsc::channel::<Child>();
+        std::thread::Builder::new()
+            .name("capture-reaper".into())
+            .spawn(move || deferred_reaper_loop(rx, poll_interval))
+            .ok()?;
+        Some(Self { tx })
+    }
+
+    fn enqueue(&self, child: Child) {
+        let _ = self.tx.send(child);
+    }
+}
+
+fn deferred_reaper_loop(rx: mpsc::Receiver<Child>, poll_interval: Duration) {
+    let mut pending: Vec<Child> = Vec::new();
+    loop {
+        if pending.is_empty() {
+            match rx.recv() {
+                Ok(child) => pending.push(child),
+                Err(_) => break,
+            }
+        } else {
+            match rx.recv_timeout(poll_interval) {
+                Ok(child) => pending.push(child),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        while let Ok(child) = rx.try_recv() {
+            pending.push(child);
+        }
+        pending.retain_mut(|child| {
+            let _ = child.kill();
+            matches!(child.try_wait(), Ok(None))
+        });
+    }
+}
+
+fn enqueue_deferred_reap(child: Child) {
+    static REAPER: OnceLock<Option<DeferredReaper>> = OnceLock::new();
+    if let Some(reaper) = REAPER.get_or_init(|| DeferredReaper::start(REAPER_POLL_INTERVAL)) {
+        reaper.enqueue(child);
+    }
+}
+
+fn wait_with_deadline(
+    mut child: Child,
+    deadline: Instant,
+) -> Result<std::process::ExitStatus, String> {
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return Ok(status),
             Ok(None) => {
                 if Instant::now() >= deadline {
-                    let _ = kill_and_reap_bounded(child, REAP_TIMEOUT);
+                    kill_and_reap(child);
                     return Err("command timed out waiting to exit".to_string());
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }
             Err(e) => {
-                let _ = kill_and_reap_bounded(child, REAP_TIMEOUT);
+                kill_and_reap(child);
                 return Err(format!("try_wait failed: {e}"));
             }
         }
@@ -732,20 +841,50 @@ mod tests {
     }
 
     #[test]
-    fn supervisor_reply_timeout_unblocks_caller() {
-        // Simulate a wedged supervisor thread that accepts a request and never replies.
-        let (tx, _rx) = mpsc::channel::<mpsc::Sender<Result<Vec<u8>, String>>>();
-        let sup = Supervisor {
-            tx,
-            reply_timeout: Duration::from_millis(120),
-        };
-        let started = Instant::now();
-        let err = sup.capture().unwrap_err();
-        assert!(
-            err.contains("timed out waiting for reply"),
-            "unexpected error: {err}"
+    fn expired_and_cancelled_requests_are_not_executed_after_supervisor_resumes() {
+        let dir = tempfile::tempdir().unwrap();
+        let counter = dir.path().join("executions");
+        // Worker appends a line to `counter` every time it is spawned or invoked.
+        let script = format!(
+            "echo ran >> '{c}'; \
+             printf 'NTR1'; \
+             while [ \"$(dd bs=1 count=1 2>/dev/null | wc -c)\" -eq 1 ]; do \
+               printf '\\000\\000\\000\\000\\000\\000\\000\\030\\211PNG\\015\\012\\032\\012\\000\\000\\000\\015IHDR\\000\\000\\004\\360\\000\\000\\012\\260'; \
+             done",
+            c = counter.display()
         );
-        assert!(started.elapsed() < Duration::from_secs(1));
+        let timeouts = WorkerTimeouts {
+            handshake: Duration::from_millis(200),
+            capture: Duration::from_millis(200),
+            budget: Duration::from_millis(120),
+            reply: Duration::from_millis(120),
+        };
+        let (tx, rx) = mpsc::sync_channel::<CaptureRequest>(1);
+        let (gate_tx, gate_rx) = mpsc::channel::<()>();
+        let spec = sh_spec(&script);
+        let handle = std::thread::spawn(move || {
+            // Pause supervisor until test releases gate.
+            let _ = gate_rx.recv();
+            supervisor_loop(spec, timeouts, rx);
+        });
+        let sup = Supervisor { tx, timeouts };
+
+        // First request enters the 1-slot queue and times out while supervisor is paused.
+        let err1 = sup.capture().unwrap_err();
+        assert!(err1.contains("timed out"), "unexpected err1: {err1}");
+
+        // Second request hits the full 1-slot queue immediately without queuing a backlog.
+        let err2 = sup.capture().unwrap_err();
+        assert!(err2.contains("busy"), "unexpected err2: {err2}");
+
+        // Release supervisor; it must drop the expired/cancelled queued request without running the worker.
+        let _ = gate_tx.send(());
+        drop(sup);
+        handle.join().unwrap();
+        assert!(
+            !counter.exists(),
+            "expired request must not execute worker after supervisor resumes"
+        );
     }
 
     #[test]
@@ -759,6 +898,38 @@ mod tests {
         let started = Instant::now();
         assert!(kill_and_reap_bounded(child, REAP_TIMEOUT).is_none());
         assert!(started.elapsed() < REAP_TIMEOUT);
+    }
+
+    #[test]
+    fn deferred_reaper_periodically_reaps_without_new_requests() {
+        let child = Command::new("/bin/sh")
+            .args(["-c", "exec sleep 30"])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let reaper = DeferredReaper::start(Duration::from_millis(20)).unwrap();
+        // Hand over an un-reaped child directly without waiting for any future capture request.
+        reaper.enqueue(child);
+
+        // Verify the periodic reaper kills and reaps it (kill -0 fails once reaped).
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut reaped = false;
+        while Instant::now() < deadline {
+            let status = Command::new("/bin/kill")
+                .args(["-0", &pid.to_string()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .unwrap();
+            if !status.success() {
+                reaped = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(reaped, "deferred reaper should reap child {pid} periodically");
     }
 
     #[test]
