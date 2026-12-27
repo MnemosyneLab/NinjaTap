@@ -21,14 +21,17 @@
 | 密度 | 560 |
 | 测量时旋转 | 0 |
 
-`/system/bin/screencap` 用 `shell` 就能截主屏。它调用 `ScreenshotClient.captureDisplay`，不走 `MediaProjection`。这台机器没有 `/dev/graphics`。
+`/system/bin/screencap` 用 `shell` 就能截主屏。它调用 `ScreenshotClient.captureDisplay`，不走 `MediaProjection`，但默认 `captureSecureLayers = false`，遇到 `FLAG_SECURE` 窗口会直接截屏失败。这台机器没有 `/dev/graphics`。
+
+在 `u:r:ksu:s0` 下，常驻截屏子进程（`ninjatap --capture-worker`）将身份切换为 `uid=1003`（`AID_GRAPHICS`）后，可通过 `SurfaceFlingerAIDL` 的 `captureDisplayById`（事务号 `27`）传入 `captureSecureLayers = true`、`allowProtected = false`，直接读取 `AHardwareBuffer` 并用 `zlib`（PNG Sub 滤波 + `Z_RLE`）编码 RGB24 PNG（`uid=0` 单独调用该参数会被 SurfaceFlinger 拒绝返回 `-1`）。实测竖屏与横屏下均可完整截取 `FLAG_SECURE` 页面，不触发 `Activity.ScreenCaptureCallback` 与 `WindowManager.addScreenRecordingCallback`，不篡改窗口标志，连续 30 次截屏无 FD 泄漏。
 
 | 方式 | 耗时 | 大小 |
 | --- | --- | --- |
-| 原始帧 | 250ms | 13.8MB |
-| PNG | 553ms | 约 311KB |
+| 原 `/system/bin/screencap` 原始帧 | 250ms | 13.8MB |
+| 原 `/system/bin/screencap -p` PNG | 553ms | 约 311KB |
+| 常驻原生 `captureDisplayById` + PNG（`Sub + Z_RLE`） | 约 43ms（截帧 ~18ms + 编码 ~25ms） | 约 135–206KB |
 
-全屏 50ms 出一张 JPEG 在这台手机上没有测到。显示 id 需要显式传入，机器上有多块显示。
+显示 id 需要显式传入，机器上有多块显示。
 
 ## 触摸设备
 

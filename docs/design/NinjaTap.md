@@ -16,7 +16,7 @@ App 包名 `com.ninjatap.player`。界面上设置端口、令牌和绑定地址
 
 播放进程只做这些事：
 
-- `GET /screencap`：`/system/bin/screencap -p -d <display-id>`，返回当前屏幕方向的 PNG，并在 `X-NinjaTap-Rotation` 响应头中标记方向
+- `GET /screencap`：通过常驻子进程（`ninjatap --capture-worker`，降权至 `uid=1003` / `AID_GRAPHICS`）直连 `SurfaceFlingerAIDL` 的 `captureDisplayById`（开启 `captureSecureLayers = true`、关闭 `allowProtected = false`），直接从 `AHardwareBuffer` 编码当前屏幕方向的 RGB24 PNG，并在 `X-NinjaTap-Rotation` 响应头中标记方向；原生通道异常时自动重拉一次，仍不可用时回退到 `/system/bin/screencap -p -d <display-id>`。该路径不创建 `VirtualDisplay` / `MediaProjection`、不落盘、不修改目标应用窗口的 `FLAG_SECURE`，也不会触发 Android 14+ 的截屏/录屏回调。
 - `GET /screen`：读取主屏的方向和当前帧尺寸
 - `POST /inject`：接收当前画面的像素坐标及方向，将坐标转回触摸屏原生方向后按序列写入 `/dev/input/event6`
 - 请求头 `Authorization: Bearer <令牌>`
