@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/MnemosyneLab/NinjaTap/host/internal/gesture"
@@ -222,6 +223,22 @@ func TestPlayerFailure(t *testing.T) {
 	}
 	if err := c.SetLocked(ctx, false); err == nil || err.Error() != "screen_pin_reset_required" {
 		t.Errorf("unlock: %v", err)
+	}
+}
+
+func TestScreenBridgeFailureIsReportedWithoutReplay(t *testing.T) {
+	for _, status := range []string{"screen_bridge_ready_timeout", "screen_bridge_result_timeout", "screen_control_timeout"} {
+		t.Run(status, func(t *testing.T) {
+			var calls atomic.Int32
+			c := paired(t, func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(http.StatusGatewayTimeout)
+				fmt.Fprintf(w, `{"status":%q}`, status)
+			})
+			if err := c.SetLocked(t.Context(), false); err == nil || err.Error() != status || calls.Load() != 1 {
+				t.Fatalf("calls=%d err=%v", calls.Load(), err)
+			}
+		})
 	}
 }
 

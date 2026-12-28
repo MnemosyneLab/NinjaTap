@@ -26,6 +26,10 @@ App 拉起的是 `phone/` 里的播放程序。它提供 `GET /screencap` 和 `P
 
 PIN 由 Android Keystore 加密，电脑只发锁屏或解锁指令。手机点亮后向系统 PIN 界面发送数字键，确认已解锁才返回成功。一次输入未能确认成功时，先手动解锁，在手机上核对 PIN 设置后重启 NinjaTap 服务。手机重启后，先手动解锁并开启 NinjaTap 服务。
 
+当 Rust 播放器暂时联系不上 App 内的屏幕控制线程时，会向本应用发送一次显式唤醒广播并重新检查连接。广播本身不执行锁屏或解锁。已发送的命令不会自动重放。若出现 `screen_bridge_result_timeout`，动作可能已执行，请先核对手机状态。详细错误码和日志见[屏幕控制与唤醒](docs/design/NinjaTap.md#屏幕控制与唤醒)。
+
+唤醒功能需要更新手机 APK 并重新开启服务。构建时先在 `phone/` 执行 `cargo build --locked --release --target aarch64-linux-android`，再在仓库根目录执行 `gradle -p android :app:assembleDebug`。Gradle 从前一步的输出复制播放器到 APK。构建环境需有 Android SDK 36、可用的 NDK 和对应的 Rust 目标。
+
 ## 电脑
 
 `host/` 用 Go 1.25 或更高版本构建。CLI 和 stdio MCP 共用一个可执行文件，运行时无需 Python 或 Swift 编译器。macOS 默认通过 cgo 调用 Vision 做可选的中英文 OCR，构建时需要 Xcode 命令行工具。其他平台或 `CGO_ENABLED=0` 构建仍支持截图和控制，显式请求 OCR 时会提示不可用。

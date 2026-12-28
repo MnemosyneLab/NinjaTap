@@ -29,6 +29,25 @@ App 包名 `com.ninjatap.player`。界面上设置端口、令牌和绑定地址
 
 失败时 `status` 为 `screen_off`、`rotation`、`rotation_changed`、`no_device`、`closed`、`unauthorized`、`contact`。
 
+### 屏幕控制与唤醒
+
+`POST /screen/lock` 和 `POST /screen/unlock` 仍要求配对认证与空请求体。处理期间播放器同时占用触控和截图通道。解锁先完成亮屏请求，再建立本地连接，避免占用 Java 发出就绪字节后等待命令的 1 秒窗口。锁屏不发亮屏请求。
+
+1. Rust 通过非阻塞 Unix Socket 连接当前服务，最多等 600 毫秒收取 `R`。正常时直接通过同一条连接发送一次控制命令。
+2. 连接失败、就绪超时或提前断开时，丢弃未发送命令的连接，向未导出的 `WakeReceiver` 发送一次显式广播。广播只通知本应用，最多等 2 秒。收到错误的就绪字节时立即拒绝执行。
+3. 广播结果仅作诊断。使用新连接再次等待 `R`，最多 2 秒。即使广播收到了回执，也必须由控制线程重新确认就绪。接收器不打开界面、不启动服务、不接收控制指令。若服务已经退出，需从 App 重新开启。
+4. 一旦开始写命令，任何报错均不会触发重发。最多等 16 秒读取以换行结尾的短响应，无需等待断开。Rust 控制流程的总预算为解锁 23 秒、锁屏 18 秒。若等待结果超时，Java 可能仍在工作。播放器检测到 HTTP 请求已取消时，会在发送前放弃尚未提交的动作。
+
+| 状态 | 含义与处理 |
+| --- | --- |
+| `screen_wake_failed` | 亮屏请求失败，尚未发送控制命令 |
+| `screen_bridge_unavailable`、`screen_bridge_connect_timeout` | 无法连接本地监听器，检查 App 服务是否正常 |
+| `screen_bridge_ready_timeout`、`screen_bridge_ready_disconnected`、`screen_bridge_invalid_ready` | 未收到有效的就绪信号，未发送控制命令 |
+| `screen_bridge_write_timeout`、`screen_bridge_disconnected` | 发送或等待期间通信失败，核对状态再操作 |
+| `screen_bridge_result_timeout`、`screen_bridge_invalid_reply` | 命令已发送，结果未知，不自动重试 |
+
+查看 Android 日志的 `NinjaTap` 标签。Rust 通过容量为 32 的队列异步输出 `NINJATAP_BRIDGE` 阶段名和耗时，队列满时丢弃日志。Java 记录接收广播、发送就绪、收到指令、回包和异常阶段。仅记录阶段与时长，不记录 PIN、命令字节、配对信息、套接字名或回包原文。`wake_ack` 表示收到接收器回执，`wake_unconfirmed` 表示回执未识别，`wake_command_failed` 表示广播命令失败。若有回执却仍然发生就绪超时，需进一步检查监听线程。`GET /screen` 只报告显示状态，无法证明 Java 正在响应或手机已解锁。
+
 ## 2. 电脑
 
 Go 入口在 `host/cmd/ninjatap`。CLI 和 `ninjatap mcp` 共用 `internal/session`。其中 `internal/phone` 负责 HTTPS 和文件传输，`internal/gesture` 生成手势，`internal/vision` 提供可选的本机识别。`internal/mcpserver` 通过 Go MCP SDK 提供 stdio 服务，标准输出只放 MCP 消息。命令行和 MCP 资源 `ninjatap://guide` 读取同一份内嵌指南。

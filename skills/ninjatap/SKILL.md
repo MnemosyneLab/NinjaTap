@@ -17,7 +17,7 @@ description: 用 NinjaTap Go CLI 通过局域网连接和操作已配对的 HONO
 ## 操作选择
 
 - 执行用户交代的手机任务时，如果需要亮屏操作，可以直接运行 `ninjatap --json unlock`，无需每次单独询问。PIN 留在手机。成功后重新截图确认当前页面。按用户要求在结束时用 `lock` 锁屏并查询 `status`。
-- 解锁失败后，先用 `status` 检查屏幕状态，亮屏时截图确认是否已经解锁。仍在锁屏且任务需要继续时，可在超时、设备忙等临时问题缓解后按需重试 `unlock`。手机提示 PIN 错误、要求重设 PIN 或系统限制尝试时，按手机提示交给用户处理。
+- 解锁失败后，先用 `status` 检查屏幕状态，亮屏时截图确认是否已经解锁。仍在锁屏且任务需要继续时，可在就绪超时（`screen_bridge_ready_timeout`）、设备忙等临时问题缓解后按需重试 `unlock`。若已发送命令后等待结果超时（`screen_bridge_result_timeout`）或中途断开，先确认上次请求的结果，避免重复执行。手机提示 PIN 错误、要求重设 PIN 或系统限制尝试时，按手机提示交给用户处理。
 - 普通控件用 `tap`，每个轴最多偏移 4 原图像素。很小的目标或用户指定精确坐标时用 `tap_exact`。用 `back` 和 `home` 导航。布局固定时才用 `taps`，最多 32 点。翻页用 `flick`，细滚用 `slow_drag`，移动到确定位置用 `drag`。长按菜单用 `long_press`，选区用 `hold_drag`，起点离左右边缘至少 140 原图像素。双指缩放用 `pinch`。
 - 点击易变目标时，用上一次原尺寸全帧和当时的方向，例如 `ninjatap --rotation 0 tap 410 980 --guard "$dir/frame.png" --wait stable --screenshot "$dir/after.png"`。收到 `stale_frame` 时点击已阻止，重新截图定位。
 - 阅读长列表时可在纵向 `drag`、`slow_drag` 或 `flick` 后加 `--scroll --new-only --screenshot "$dir/next.png"`。保留相邻页面的重叠部分以便估算位移。`uncertain` 时查看完整区域，`unchanged` 不能单独证明已经到底。用 `--region X,Y,W,H` 限制正文范围，`--ocr-only` 只返回完全落在区域内的文字框。坐标仍按原图计算。
