@@ -141,9 +141,6 @@ func (s *Session) play(ctx context.Context, r Request) error {
 }
 
 func validateOutput(r Request) error {
-	if r.Region != nil && (r.OCR || r.OCROnly) {
-		return errors.New("OCR requires the full frame")
-	}
 	if (r.NoSave || r.OCROnly) && r.Path != "" {
 		return errors.New("in-memory output cannot have a file path")
 	}
@@ -175,7 +172,11 @@ func (s *Session) screenshot(ctx context.Context, r Request) (Result, error) {
 // Process the original frame in memory. Only the requested view may be saved.
 func (s *Session) output(ctx context.Context, r Request, raw []byte, rotation int) (Result, error) {
 	result := Result{Display: display(rotation), Path: r.Path, PNG: raw}
-	if r.Region != nil || r.Width != 0 {
+	area, err := r.Region.Bounds(result.Width, result.Height)
+	if err != nil {
+		return Result{}, err
+	}
+	if !r.OCROnly && (r.Region != nil || r.Width != 0) {
 		layout, err := vision.Layout(r.Region, r.Width, result.Width, result.Height)
 		if err != nil {
 			return Result{}, err
@@ -204,6 +205,9 @@ func (s *Session) output(ctx context.Context, r Request, raw []byte, rotation in
 			result.Warning = "Text recognition failed: " + err.Error()
 			result.Text = result.Warning
 		} else {
+			if r.Region != nil {
+				elements = vision.InRegion(elements, area)
+			}
 			result.Elements = elements
 			result.Text = vision.Format(elements)
 		}

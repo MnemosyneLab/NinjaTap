@@ -43,7 +43,7 @@ func newServer(call func(context.Context, session.Request) (session.Result, erro
 	t := tools{s, call}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "screenshot",
-		Description: "Return a PNG in memory. Optional region in full-frame pixels, width for a thumbnail, or ocr_only without an image. With ocr=true, also return id (center x, center y) text lines or an OCR warning. Optionally save the same PNG to an absolute .png path. Legacy no_ocr inverts ocr. Supply at most one flag.",
+		Description: "Return a PNG in memory. Optional region in full-frame pixels, width for a thumbnail, or ocr_only without an image. With ocr=true, also return full-frame text coordinates, boxes and confidence in structured content. Only complete boxes inside region are returned. Optionally save the same PNG to an absolute .png path. Legacy no_ocr inverts ocr. Supply at most one flag.",
 	}, t.screenshot)
 
 	for name, desc := range map[string]string{
