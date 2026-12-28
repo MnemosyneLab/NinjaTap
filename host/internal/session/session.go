@@ -34,9 +34,9 @@ type Device interface {
 }
 
 type Session struct {
+	reference reference
 	phone     Device
 	recognize func(context.Context, []byte) ([]vision.Element, error)
-	capturing sync.Mutex
 	acting    sync.Mutex
 	// Only a successful screenshot changes the coordinate frame. The player
 	// rejects a stale rotation before writing the first contact.
@@ -48,6 +48,11 @@ func New(device Device) *Session {
 }
 
 type Request struct {
+	Reference             []byte `json:"-"`
+	GuardFrame            string
+	TargetRegion          *vision.Region
+	TargetText            string
+	Remember              bool
 	Name                  string
 	Gesture               gesture.Request
 	Rotation              *int
@@ -75,6 +80,7 @@ func display(rotation int) *Display {
 }
 
 type Result struct {
+	FrameID string          `json:"frame_id,omitempty"`
 	After   *Observation    `json:"after,omitempty"`
 	Text    string          `json:"text"`
 	PNG     []byte          `json:"-"`
@@ -108,6 +114,7 @@ func (s *Session) Call(ctx context.Context, r Request) (Result, error) {
 			return Result{}, errors.New("device busy")
 		}
 		defer s.acting.Unlock()
+		s.reference = reference{}
 		err = s.phone.SetLocked(ctx, r.Name == "lock")
 	case "read_clipboard":
 		text, err := s.phone.ReadClipboard(ctx)
@@ -163,11 +170,11 @@ func (s *Session) screenshot(ctx context.Context, r Request) (Result, error) {
 	if err := validateOutput(r); err != nil {
 		return Result{}, err
 	}
-	// Don't let an older, slower OCR call publish after a newer frame.
-	if !s.capturing.TryLock() {
+	// Keep observation and input ordered even while OCR is running.
+	if !s.acting.TryLock() {
 		return Result{}, errors.New("device busy")
 	}
-	defer s.capturing.Unlock()
+	defer s.acting.Unlock()
 	png, rotation, err := s.phone.Capture(ctx)
 	if err != nil {
 		return Result{}, err
@@ -227,6 +234,7 @@ func (s *Session) output(ctx context.Context, r Request, raw []byte, rotation in
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
+	s.remember(r, &result, raw)
 	s.frame.Store(result.Display)
 	return result, nil
 }

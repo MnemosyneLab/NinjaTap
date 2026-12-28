@@ -75,6 +75,7 @@ func TestStdio(t *testing.T) {
 		want       session.Request
 	}{
 		{"status", "{}", session.Request{}},
+		{"tap", `{"x":200,"y":0,"guard_frame":"latest","target_text":"label"}`, session.Request{Gesture: gesture.Request{Points: points[:1]}, GuardFrame: "latest", TargetText: "label"}},
 		{"home", `{"wait":"changed","timeout_ms":2500}`, session.Request{Wait: "changed", TimeoutMS: 2500}},
 		{"tap", `{"x":200,"y":0,"wait":"stable","expect_text":"标题","width":320}`, session.Request{Gesture: gesture.Request{Points: points[:1]}, Wait: "stable", ExpectText: "标题", Width: 320}},
 		{"tap_exact", `{"x":200,"y":0}`, session.Request{Gesture: gesture.Request{Points: points[:1]}}},
@@ -88,6 +89,9 @@ func TestStdio(t *testing.T) {
 		{"push", `{"local_path":"a","remote_path":"b"}`, session.Request{LocalPath: "a", RemotePath: "b"}},
 	} {
 		test.want.Name = test.name
+		if len(test.want.Gesture.Points) > 0 || test.name == "home" {
+			test.want.Remember = true
+		}
 		result := call(test.name, test.args)
 		var got session.Request
 		text := result.Content[0].(*mcp.TextContent).Text
@@ -102,6 +106,10 @@ func TestStdio(t *testing.T) {
 		`{"path":"/tmp/frame.png"}`: "/tmp/frame.png",
 	} {
 		res := call("screenshot", args)
+		fields, ok := res.StructuredContent.(map[string]any)
+		if !ok || fields["frame_id"] != "latest" || fields["png"] != nil {
+			t.Fatalf("missing reference or duplicated image in structured result: %v", fields)
+		}
 		blocks := res.Content
 		if want != "" {
 			if len(blocks) != 2 || blocks[0].(*mcp.TextContent).Text != want {
@@ -117,6 +125,15 @@ func TestStdio(t *testing.T) {
 			t.Errorf("screenshot image: %+v", img)
 		}
 	}
+	if res := call("screenshot", `{"ocr_only":true,"region":{"x":20,"y":35,"width":80,"height":70}}`); res.IsError || len(res.Content) != 1 || res.Content[0].(*mcp.TextContent).Text != "label" {
+		t.Fatalf("regional text only: %+v", res)
+	}
+	res := call("back", `{"wait":"stable"}`)
+	fields, _ := res.StructuredContent.(map[string]any)
+	after, _ := fields["after"].(map[string]any)
+	if !res.IsError || after["state"] != "timeout" || len(res.Content) != 2 || string(res.Content[1].(*mcp.ImageContent).Data) != "last" {
+		t.Fatalf("timed out action must retain its last frame and state: %+v", res)
+	}
 
 	if result := call("read_clipboard", "{}"); result.IsError || result.Content[0].(*mcp.TextContent).Text != "" {
 		t.Errorf("empty clipboard: %+v", result)
@@ -126,7 +143,7 @@ func TestStdio(t *testing.T) {
 	}
 	for name, args := range map[string]string{
 		"screenshot": `{"ocr":true,"no_ocr":false}`,
-		"tap":        `{"x":5}`, "taps": `{"points":[{"y":5}]}`,
+		"tap_exact":  `{"x":5,"y":5,"guard_frame":""}`, "tap": `{"x":5}`, "taps": `{"points":[{"y":5}]}`,
 		"home": `{"typo":true}`, "unlock": "{}",
 	} {
 		res := call(name, args)
@@ -139,14 +156,22 @@ func TestStdio(t *testing.T) {
 func fixture(_ context.Context, req session.Request) (session.Result, error) {
 	switch req.Name {
 	case "screenshot":
+		if req.OCROnly && req.Region != nil && req.Region.X == 20 && req.Region.Y == 35 && req.Region.Width == 80 && req.Region.Height == 70 {
+			return session.Result{Text: "label"}, nil
+		}
 		if req.Path == "relative.png" {
 			return session.Result{}, errors.New("absolute path required")
 		}
 		res := session.Result{Text: req.Path, PNG: []byte("\x89PNG")}
+		if req.Remember {
+			res.FrameID = "latest"
+		}
 		if req.OCR {
 			res.Text = "OCR warning"
 		}
 		return res, nil
+	case "back":
+		return session.Result{Text: "timeout", PNG: []byte("last"), After: &session.Observation{State: "timeout"}}, nil
 	case "read_clipboard":
 		return session.Result{}, nil
 	case "unlock":

@@ -51,7 +51,8 @@ func (s *Session) action(ctx context.Context, r Request) (Result, error) {
 		return Result{}, errors.New("device busy")
 	}
 	defer s.acting.Unlock()
-	if !r.wantsObservation() {
+	observe := r.wantsObservation()
+	if !observe && !r.guarded() {
 		return Result{Text: "ok"}, s.perform(ctx, r)
 	}
 	if r.Wait == "" {
@@ -72,10 +73,14 @@ func (s *Session) action(ctx context.Context, r Request) (Result, error) {
 	if err := validateOutput(r); err != nil {
 		return Result{}, err
 	}
-	if !s.capturing.TryLock() {
-		return Result{}, errors.New("device busy")
+	var ref image.Image
+	if r.guarded() {
+		var err error
+		ref, err = s.referenceImage(r)
+		if err != nil {
+			return Result{}, err
+		}
 	}
-	defer s.capturing.Unlock()
 	before, err := s.capture(ctx)
 	if err != nil {
 		return Result{}, err
@@ -91,11 +96,19 @@ func (s *Session) action(ctx context.Context, r Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if ref != nil {
+		if err := s.verify(ctx, r, ref, before); err != nil {
+			return Result{}, err
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
 	if err := s.perform(ctx, r); err != nil {
 		return Result{}, err
+	}
+	if !observe {
+		return Result{Text: "ok"}, nil
 	}
 	result, err := s.observe(ctx, r, before, layout.Region.Rect())
 	if err != nil {
@@ -105,6 +118,8 @@ func (s *Session) action(ctx context.Context, r Request) (Result, error) {
 }
 
 func (s *Session) perform(ctx context.Context, r Request) error {
+	// Any attempted input invalidates the previous view, including when delivery is ambiguous.
+	s.reference = reference{}
 	if r.Name == "back" || r.Name == "home" {
 		return s.phone.Key(ctx, r.Name)
 	}

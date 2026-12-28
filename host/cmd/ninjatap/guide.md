@@ -54,3 +54,9 @@
 手势、back、home 后可加 `--wait changed`（看到变化就返回）或 `--wait stable`（相对操作前有变化且连续画面稳定）。例子：`ninjatap --json --rotation 0 tap 410 980 --wait stable --timeout 4000 --expect-text 设置 --screenshot after.png`。按本次截图选择坐标。只传输出参数也会等待 stable。未指定文件则沿用内存输出，非 JSON 模式会输出二进制 PNG。可用 --region 同时限定观察与输出区域，避开活动视频和时钟。正文未必随动画结束而就绪，--expect-text 还要求在选区内的某个 OCR 框里找到指定子串。
 
 MCP 直接给动作传 wait、timeout_ms、expect_text、screenshot、region 等可选字段。观察超时默认 3000 毫秒（上限 60000），从输入完成后开始。JSON 的 after 包含 state、changed、stable 和 frames。超时且已有画面时仍返回最后一帧，state 为 timeout，CLI 退出码 3，MCP 标记错误。如果连第一帧都没拿到则返回观察错误。动作可能已生效，不要自动重试。
+
+## 点击前验证
+
+`ninjatap --rotation 0 tap 410 980 --guard before.png --target-region 260,900,380,180 --target-text 设置` 用上一张原始全帧和当时的方向验证 tap 或 tap_exact。不要把裁剪图或缩略图当作参考文件。目标区域可省略，默认以落点为中心取约 241×129 像素。可选的 --target-text 要求区域内有且只有一个完整文字框精确匹配，且点击中心落在框内。OCR 后会再截图复核。校验与动作后观察可组合，--region 只限制动作后的画面。
+
+MCP 用最近一次未裁剪截图的结构化 frame_id 传给 guard_frame，可加 target_region、target_text，使用全屏原图坐标。会话只保留最近一次未裁剪图片作为参考，新的截图会使旧标识失效。stale_frame 表示点击未执行，请重新截图定位。相似画面不能证明控件身份，截图到触摸之间仍可能变化，不自动改点新位置。

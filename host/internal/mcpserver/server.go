@@ -16,7 +16,7 @@ const guideURI = "ninjatap://guide"
 
 const instructions = `Control one paired HONOR DNY-NX9. Start with status to check connectivity or screenshot to see the screen.
 Inspect the PNG directly by default. Enable ocr=true only when text coordinates are useful.
-Coordinates are pixels in the latest full frame, measured from the top left.
+Coordinates are pixels in the latest full frame, measured from the top left. For taps pass guard_frame from an uncropped screenshot to check the target before input. Stop and inspect a new frame on stale_frame.
 Use wait="stable" on gestures, back or home to return a changed and settled PNG, or wait="changed" for the first change. Optionally add expect_text and timeout_ms. A timeout returns the last observation if available. Never automatically repeat input. On rotation_changed or a timeout, take a new screenshot before proceeding. A timed-out action may already have happened.
 Use lock and unlock only when requested. Leave verification, permissions and terms to the user.
 Read the operating guide at ` + guideURI + "."
@@ -60,7 +60,11 @@ func newServer(call func(context.Context, session.Request) (session.Result, erro
 	}
 	tap := func(a tapArgs) session.Request {
 		p := gesture.Point{X: a.X, Y: a.Y}
-		return session.Request{Gesture: gesture.Request{Points: []gesture.Point{p}}}
+		r := session.Request{Gesture: gesture.Request{Points: []gesture.Point{p}}, TargetRegion: a.TargetRegion, TargetText: a.TargetText}
+		if a.GuardFrame != nil {
+			r.GuardFrame = *a.GuardFrame
+		}
+		return r
 	}
 	add(t, "tap", "Tap a button or card. The contact may land a few pixels away.", tap)
 	add(t, "tap_exact", "Tap an exact pixel for small targets or coordinate tests.", tap)
@@ -109,12 +113,13 @@ func (t tools) screenshot(ctx context.Context, _ *mcp.CallToolRequest, a screens
 	if a.OCROnly && (a.OCR != nil || a.NoOCR != nil) {
 		return nil, nil, errors.New("use ocr_only alone")
 	}
-	res, err := t.call(ctx, session.Request{Name: "screenshot", Path: a.Path, OCR: ocr, Region: a.Region, Width: a.Width, OCROnly: a.OCROnly})
+	res, err := t.call(ctx, session.Request{Name: "screenshot", Remember: true, Path: a.Path, OCR: ocr, Region: a.Region, Width: a.Width, OCROnly: a.OCROnly})
 	if err != nil {
 		return nil, nil, err
 	}
 	return frameResult(res), nil, nil
 }
+
 func frameResult(res session.Result) *mcp.CallToolResult {
 	var content []mcp.Content
 	if res.Text != "" {
@@ -134,11 +139,16 @@ func add[T any](t tools, name, description string, decode func(T) session.Reques
 		tool.Annotations = &mcp.ToolAnnotations{ReadOnlyHint: true}
 	}
 	mcp.AddTool(t.server, tool, func(ctx context.Context, _ *mcp.CallToolRequest, args T) (*mcp.CallToolResult, any, error) {
+		if a, ok := any(args).(tapArgs); ok && a.GuardFrame != nil && *a.GuardFrame == "" {
+			return nil, nil, errors.New("empty guard_frame")
+		}
 		req := decode(args)
 		if a, ok := any(args).(interface{ observe(*session.Request) }); ok {
 			a.observe(&req)
+			req.Remember = true
 		}
 		req.Name = name
+
 		res, err := t.call(ctx, req)
 		if err != nil {
 			return nil, nil, err
@@ -167,6 +177,9 @@ func (a actionArgs) observe(r *session.Request) {
 }
 
 type tapArgs struct {
+	GuardFrame   *string        `json:"guard_frame,omitempty" jsonschema:"Latest uncropped frame_id. Require an unchanged target before tapping."`
+	TargetRegion *vision.Region `json:"target_region,omitempty" jsonschema:"Original screen area containing the tap to validate against guard_frame"`
+	TargetText   string         `json:"target_text,omitempty" jsonschema:"Exact OCR label required once inside the guarded region"`
 	actionArgs
 	gesture.Point
 }

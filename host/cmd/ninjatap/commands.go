@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -67,6 +68,8 @@ Coordinates are pixels from the top left of the current full frame.
   --version        Print the host version
   -h, --help       Show help (also available after COMMAND)
 
+For tap and tap_exact: --guard FULL.png [--target-region X,Y,W,H] [--target-text TEXT]
+  Use --rotation from that full screenshot. A stale target prevents the tap.
 After gestures, home or back, append --wait changed|stable [--timeout MS]
   [--expect-text TEXT] [--screenshot FILE.png] [--region X,Y,W,H] [--width W]
   [--ocr | --ocr-only]. Default with output options: stable, 3000 ms.
@@ -248,6 +251,36 @@ func parseImage(r session.Request, args []string, literal bool) (session.Request
 			noOCR = true
 		case "--ocr-only":
 			r.OCROnly = true
+		case "--guard", "--target-region", "--target-text":
+			if (r.Name != "tap" && r.Name != "tap_exact") || len(args) == 0 || strings.TrimSpace(args[0]) == "" {
+				return r, fmt.Errorf("invalid %s option", arg)
+			}
+			v := args[0]
+			args = args[1:]
+			switch arg {
+			case "--guard":
+				f, err := os.Open(v)
+				if err != nil {
+					return r, err
+				}
+				const maxPNG = 32 << 20
+				r.Reference, err = io.ReadAll(io.LimitReader(f, maxPNG+1))
+				f.Close()
+				if err != nil {
+					return r, err
+				}
+				if len(r.Reference) == 0 || len(r.Reference) > maxPNG {
+					return r, errors.New("invalid reference PNG size")
+				}
+			case "--target-region":
+				var err error
+				r.TargetRegion, err = parseRegion(v)
+				if err != nil {
+					return r, err
+				}
+			case "--target-text":
+				r.TargetText = v
+			}
 		case "--wait", "--timeout", "--expect-text", "--screenshot":
 			if !action || len(args) == 0 || strings.TrimSpace(args[0]) == "" {
 				return r, fmt.Errorf("unexpected or incomplete option %s", arg)
@@ -295,8 +328,8 @@ func parseImage(r session.Request, args []string, literal bool) (session.Request
 	if noOCR && (r.OCR || r.OCROnly) {
 		return r, errors.New("conflicting OCR options")
 	}
-	if action && path == "" && !r.OCROnly {
-		r.NoSave = true
+	if action && path == "" {
+		return r, nil
 	}
 	if r.NoSave || r.OCROnly {
 		if path != "" || r.OCROnly && (r.NoSave || r.Width != 0) {

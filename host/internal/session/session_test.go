@@ -125,6 +125,9 @@ func TestConcurrentAndCancelledOCR(t *testing.T) {
 	if _, err := s.Call(ctx, Request{Name: "screenshot"}); err == nil || err.Error() != "device busy" {
 		t.Fatal(err)
 	}
+	if _, err := s.Call(t.Context(), Request{Name: "back"}); err == nil || err.Error() != "device busy" {
+		t.Fatal("action raced with OCR", err)
+	}
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) || s.frame.Load() != nil {
 		t.Fatal("canceled frame published", err)

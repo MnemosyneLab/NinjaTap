@@ -95,6 +95,12 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	if rotation != nil && len(req.Gesture.Points) == 0 {
 		return fail(2, errors.New("--rotation requires a gesture"))
 	}
+	if (req.TargetRegion != nil || req.TargetText != "") && req.Reference == nil {
+		return fail(2, errors.New("target options require --guard"))
+	}
+	if req.Reference != nil && rotation == nil {
+		return fail(2, errors.New("--guard requires --rotation from the reference screenshot"))
+	}
 	req.Rotation = rotation
 	if view != nil {
 		if rotation == nil {
