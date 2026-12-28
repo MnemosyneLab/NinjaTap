@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod capture;
 pub mod clipboard;
+mod deadline;
 pub mod device;
 pub mod http;
 pub mod input;

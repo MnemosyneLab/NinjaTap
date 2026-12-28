@@ -46,7 +46,8 @@ char *runTextRequest(void *ptr, const void *data, size_t size, uintptr_t handle)
                 NSString *text = candidate.string;
                 ninjatapTextHit(handle, (char *)text.UTF8String,
                                (int)[text lengthOfBytesUsingEncoding:NSUTF8StringEncoding],
-                               box.origin.x, box.origin.y, box.size.width, box.size.height);
+                               box.origin.x, box.origin.y, box.size.width, box.size.height,
+                               candidate.confidence);
             }
             return NULL;
         } @catch (NSException *exception) {

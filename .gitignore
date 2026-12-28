@@ -15,6 +15,9 @@ build/
 local.properties
 .env
 *.keystore
+*.jks
+/android/.signing-name
+*.apk.idsig
 
 # IDE
 .idea/

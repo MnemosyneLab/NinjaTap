@@ -86,6 +86,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	}
 	if wantsHelp(args[1:]) {
 		fmt.Fprintf(out, "Usage: ninjatap [options] %s\n%s\n", spec.usage, spec.summary)
+		helpAction(out, spec.name())
 		return 0
 	}
 	req, err := parse(spec, args[1:], in)
@@ -94,6 +95,12 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	}
 	if rotation != nil && len(req.Gesture.Points) == 0 {
 		return fail(2, errors.New("--rotation requires a gesture"))
+	}
+	if (req.TargetRegion != nil || req.TargetText != "") && req.Reference == nil {
+		return fail(2, errors.New("target options require --guard"))
+	}
+	if req.Reference != nil && rotation == nil {
+		return fail(2, errors.New("--guard requires --rotation from the reference screenshot"))
 	}
 	req.Rotation = rotation
 	if view != nil {
@@ -135,10 +142,27 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	if err := writeResult(out, req.Name, result, *asJSON); err != nil {
 		return fail(1, err)
 	}
+	// Keep the PNG stream clean without dropping OCR and scroll details.
+	if !*asJSON && result.Path == "" && len(result.PNG) > 0 && result.Text != "" {
+		fmt.Fprintln(stderr, result.Text)
+	}
+	if result.After != nil && result.After.State == "timeout" {
+		return 3
+	}
 	return 0
 }
 
 func writeResult(out io.Writer, name string, result session.Result, asJSON bool) error {
+	if result.Path == "" && len(result.PNG) > 0 {
+		if asJSON {
+			return json.NewEncoder(out).Encode(struct {
+				session.Result
+				PNGData []byte `json:"png"`
+			}{result, result.PNG})
+		}
+		_, err := out.Write(result.PNG)
+		return err
+	}
 	if asJSON {
 		return json.NewEncoder(out).Encode(result)
 	}

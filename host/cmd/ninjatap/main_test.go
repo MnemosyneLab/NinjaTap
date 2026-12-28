@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/MnemosyneLab/NinjaTap/host/internal/gesture"
+	"github.com/MnemosyneLab/NinjaTap/host/internal/session"
 )
 
 func cli(t *testing.T, code int, stdin string, args ...string) string {
@@ -44,7 +45,7 @@ func TestOffline(t *testing.T) {
 	for _, line := range []string{"", "missing", "--bad", "--rotation 4 tap 1 1", "--rotation 0 home", "--view 300x650 tap 1 1",
 		"status", "--json mcp", "tap 0", "tap 5 X", "taps", "taps 1 2 3", "hold_drag 1 2 3", "drag 1 2", "long_press 1 2",
 		"back 1", "push a", "write_clipboard", "write_clipboard --stdin x", "write_clipboard --bad", "--env-file= status",
-		"screenshot --ocr --no-ocr a.png", "screenshot --bad a.png", "screenshot a.png b.png", "screenshot file.txt"} {
+		"back --expect-text --ocr-only", "back --ocr-only --no-save", "back --ocr-only --width 16", "tap 1 2 --target-text --no-save", "screenshot --ocr --no-ocr a.png", "screenshot --bad a.png", "screenshot a.png b.png", "screenshot file.txt"} {
 		cli(t, 2, "", strings.Fields(line)...)
 	}
 	if !json.Valid([]byte(cli(t, 2, "", "--json", "taps", "1"))) {
@@ -186,5 +187,37 @@ func TestCLIThroughTLS(t *testing.T) {
 	result := cli(t, 1, "", "--json", "--rotation", "2", "--view", "632x1368", "tap_exact", "250", "480")
 	if strings.TrimSpace(result) != `{"error":"rotation_changed"}` {
 		t.Error(result)
+	}
+}
+
+func TestScreenshotOutputs(t *testing.T) {
+	c, _ := lookup("screenshot")
+	r, err := parse(c, strings.Fields("--no-save --region 0,10,80,120 --width 32"), nil)
+	if err != nil || r.Path != "" || !r.NoSave || r.Width != 32 || r.Region.Y != 10 {
+		t.Fatal(r, err)
+	}
+	for _, args := range []string{"--no-save x.png", "--ocr-only --no-ocr", "--no-save --region 1,-1,2,5", "--width 0 x.png", "--ocr-only --width 10"} {
+		if _, err := parse(c, strings.Fields(args), nil); err == nil {
+			t.Error(args)
+		}
+	}
+	var buf bytes.Buffer
+	for _, asJSON := range []bool{false, true} {
+		buf.Reset()
+		data := []byte{0, 1, 255}
+		if err := writeResult(&buf, "screenshot", session.Result{PNG: data}, asJSON); err != nil {
+			t.Fatal(err)
+		}
+		got := buf.Bytes()
+		if asJSON {
+			var result struct{ PNG []byte }
+			if err := json.Unmarshal(got, &result); err != nil {
+				t.Fatal(err)
+			}
+			got = result.PNG
+		}
+		if !bytes.Equal(data, got) {
+			t.Fatal(got)
+		}
 	}
 }

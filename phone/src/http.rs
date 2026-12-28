@@ -146,7 +146,11 @@ async fn handle(State(state): State<ServerState>, request: Request) -> HttpRespo
     } else {
         None
     };
-    tokio::task::spawn_blocking(move || {
+    // spawn_blocking can outlive the HTTP future. If it is dropped during
+    // a wake, do not start a new screen action on a disconnected request.
+    let client = matches!(operation, Operation::ScreenControl(_)).then(|| Arc::new(()));
+    let observer = client.as_ref().map(Arc::downgrade).unwrap_or_default();
+    let response = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let _capture_permit = capture_permit;
         match operation {
@@ -155,12 +159,16 @@ async fn handle(State(state): State<ServerState>, request: Request) -> HttpRespo
             Operation::ReadClipboard => read_clipboard(),
             Operation::Inject => inject(&payload),
             Operation::Key => press_key(&payload),
-            Operation::ScreenControl(command) => control_screen(command),
+            Operation::ScreenControl(command) => {
+                control_response(screen::control(command, || observer.strong_count() == 0))
+            }
             Operation::WriteClipboard => write_clipboard(&payload),
         }
     })
     .await
-    .unwrap_or_else(|_| text("device operation failed\n", 500))
+    .unwrap_or_else(|_| text("device operation failed\n", 500));
+    drop(client);
+    response
 }
 
 enum Operation {
@@ -173,8 +181,7 @@ enum Operation {
     WriteClipboard,
 }
 
-fn control_screen(command: u8) -> HttpResponse {
-    let response = screen::control(command);
+fn control_response(response: Result<String, &'static str>) -> HttpResponse {
     let (status, code) = match response.as_deref() {
         Ok("ok") => ("ok", 200),
         Ok("screen_pin_required") => ("screen_pin_required", 409),
@@ -185,16 +192,16 @@ fn control_screen(command: u8) -> HttpResponse {
         Ok("screen_lock_failed") => ("screen_lock_failed", 502),
         Ok("screen_unlock_failed") => ("screen_unlock_failed", 502),
         Ok("screen_control_unavailable") => ("screen_control_unavailable", 503),
-        Err(error) if error.kind() == io::ErrorKind::NotConnected => {
-            ("screen_control_unavailable", 503)
-        }
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-            ) =>
-        {
-            ("screen_control_timeout", 504)
+        Err(&status) => {
+            let code = match status {
+                "screen_control_unavailable" | "screen_bridge_unavailable" => 503,
+                "screen_bridge_connect_timeout"
+                | "screen_bridge_ready_timeout"
+                | "screen_bridge_write_timeout"
+                | "screen_bridge_result_timeout" => 504,
+                _ => 502,
+            };
+            (status, code)
         }
         _ => ("screen_control_failed", 502),
     };
@@ -592,6 +599,45 @@ mod tests {
             handle(State(state), screenshot()).await.status(),
             StatusCode::SERVICE_UNAVAILABLE
         );
+    }
+
+    #[tokio::test]
+    async fn screen_control_distinguishes_transport_stage_and_java_status() {
+        for (response, http, expected) in [
+            (Ok("ok".into()), 200, "ok"),
+            (
+                Ok("screen_pin_reset_required".into()),
+                409,
+                "screen_pin_reset_required",
+            ),
+            (Ok("unknown".into()), 502, "screen_control_failed"),
+            (
+                Err("screen_bridge_unavailable"),
+                503,
+                "screen_bridge_unavailable",
+            ),
+            (
+                Err("screen_bridge_ready_timeout"),
+                504,
+                "screen_bridge_ready_timeout",
+            ),
+            (
+                Err("screen_bridge_result_timeout"),
+                504,
+                "screen_bridge_result_timeout",
+            ),
+            (
+                Err("screen_bridge_disconnected"),
+                502,
+                "screen_bridge_disconnected",
+            ),
+        ] {
+            let r = control_response(response);
+            assert_eq!(r.status().as_u16(), http);
+            let body = to_bytes(r.into_body(), 256).await.unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(value, serde_json::json!({"status": expected}));
+        }
     }
 
     #[tokio::test]

@@ -159,6 +159,9 @@ public final class ServerService extends Service {
                 while ((line = lines.readLine()) != null) {
                     if (line.matches("NINJATAP_READY [0-9a-f]{64}")) {
                         ready.complete(line.substring("NINJATAP_READY ".length()));
+                    } else if (ticket == generation.get()
+                            && line.matches("NINJATAP_BRIDGE [a-z_]{1,48} [0-9]{1,12}")) {
+                        Log.d("NinjaTap", line + " ms");
                     } else if (line.startsWith("NINJATAP_SCAN ") && ticket == generation.get()) {
                         scanUploadedFile(line.substring("NINJATAP_SCAN ".length()));
                     }

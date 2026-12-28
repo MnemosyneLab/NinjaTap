@@ -26,6 +26,11 @@
             </intent-filter>
         </activity>
 
+        <!-- Explicit process wake only. Screen control stays on the local socket. -->
+        <receiver
+            android:name=".WakeReceiver"
+            android:exported="false" />
+
         <service
             android:name=".ServerService"
             android:exported="false"

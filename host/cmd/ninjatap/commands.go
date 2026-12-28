@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/MnemosyneLab/NinjaTap/host/internal/gesture"
 	"github.com/MnemosyneLab/NinjaTap/host/internal/session"
+	"github.com/MnemosyneLab/NinjaTap/host/internal/vision"
 )
 
 type command struct {
@@ -24,7 +26,7 @@ func (c command) name() string {
 
 var commands = []command{
 	{"status", "Check pairing and screen geometry without capturing the screen."},
-	{"screenshot [--ocr | --no-ocr] FILE.png", "Save a full-frame PNG. OCR is off by default."},
+	{"screenshot [--ocr] [--region X,Y,W,H] [--width W] (FILE.png | --no-save | --ocr-only)", "PNG to file or memory (--no-save: stdout, base64 png in JSON)."},
 	{"tap X Y", "Tap near a button or card (up to 4 px of variation)."},
 	{"tap_exact X Y", "Tap the exact pixel."},
 	{"taps X Y [X Y ...]", "Tap 1–32 points in a single sequence."},
@@ -56,7 +58,7 @@ func lookup(name string) (command, bool) {
 }
 
 func help(w io.Writer) {
-	fmt.Fprintln(w, `Usage: ninjatap [options] COMMAND [arguments]
+	fmt.Fprint(w, `Usage: ninjatap [options] COMMAND [arguments]
 Coordinates are pixels from the top left of the current full frame.
 
   --env-file PATH  Read pairing values from this file (or NINJATAP_ENV_FILE)
@@ -66,11 +68,31 @@ Coordinates are pixels from the top left of the current full frame.
   --version        Print the host version
   -h, --help       Show help (also available after COMMAND)
 
-Commands:`)
+`)
+	helpAction(w, "")
+	fmt.Fprintln(w, "\nCommands:")
 	for _, c := range commands {
 		fmt.Fprintf(w, "  %-40s %s\n", c.usage, c.summary)
 	}
 	fmt.Fprintln(w, "\nPairing: NINJATAP_URL, NINJATAP_SECRET, NINJATAP_TLS_FINGERPRINT. See ninjatap guide.")
+}
+
+func helpAction(w io.Writer, name string) {
+	switch name {
+	case "", "tap", "tap_exact":
+		fmt.Fprintln(w, `For tap and tap_exact: --guard FULL.png [--target-region X,Y,W,H] [--target-text TEXT]
+  Use --rotation from that full screenshot. A stale target prevents the tap.`)
+	case "drag", "slow_drag", "flick", "taps", "long_press", "hold_drag", "pinch", "home", "back":
+	default:
+		return
+	}
+	if name == "" || name == "drag" || name == "slow_drag" || name == "flick" {
+		fmt.Fprintln(w, "For vertical drag, slow_drag or flick: --scroll [--new-only] to measure overlap.")
+	}
+	fmt.Fprintln(w, `After gestures, home or back, append --wait changed|stable [--timeout MS]
+  [--expect-text TEXT] [--screenshot FILE.png] [--region X,Y,W,H] [--width W]
+  [--ocr | --ocr-only]. Default with output options: stable, 3000 ms.
+  Without a path return PNG on stdout (base64 png in JSON). Timeout: exit 3.`)
 }
 
 func wantsHelp(args []string) bool {
@@ -93,32 +115,7 @@ func parse(c command, args []string, in io.Reader) (session.Request, error) {
 	}
 	switch r.Name {
 	case "screenshot":
-		var path string
-		var mode string
-		for _, arg := range args {
-			switch {
-			case !literal && arg == "--":
-				literal = true
-			case !literal && (arg == "--ocr" || arg == "--no-ocr"):
-				if mode != "" && mode != arg {
-					return r, errors.New("--ocr and --no-ocr are mutually exclusive")
-				}
-				mode = arg
-			case !literal && strings.HasPrefix(arg, "-"):
-				return r, errors.New("unknown screenshot option")
-			case arg == "" || path != "":
-				return r, errors.New("expected one output path")
-			default:
-				path = arg
-			}
-		}
-		if !strings.EqualFold(filepath.Ext(path), ".png") {
-			return r, errors.New("expected a .png output path")
-		}
-		r.OCR = mode == "--ocr"
-		var err error
-		r.Path, err = filepath.Abs(path)
-		return r, err
+		return parseImage(r, args, literal)
 	case "write_clipboard":
 		if len(args) != 1 {
 			return r, errors.New("provide TEXT or --stdin")
@@ -149,8 +146,24 @@ func parse(c command, args []string, in io.Reader) (session.Request, error) {
 		if r.Name == "pull" {
 			r.LocalPath, r.RemotePath = r.RemotePath, r.LocalPath
 		}
-	case "tap", "tap_exact", "taps", "long_press", "hold_drag", "drag", "slow_drag", "flick", "pinch":
+	case "tap", "tap_exact", "taps", "long_press", "hold_drag", "drag", "slow_drag", "flick", "pinch", "home", "back":
 		var err error
+		for i, arg := range args {
+			if !literal && strings.HasPrefix(arg, "--") {
+				r, err = parseImage(r, args[i:], false)
+				if err != nil {
+					return r, err
+				}
+				args = args[:i]
+				break
+			}
+		}
+		if r.Name == "home" || r.Name == "back" {
+			if len(args) > 0 {
+				return r, errors.New("unexpected arguments")
+			}
+			return r, nil
+		}
 		r.Gesture, err = parseGesture(r.Name, args)
 		return r, err
 	default:
@@ -208,4 +221,144 @@ func parseGesture(name string, args []string) (gesture.Request, error) {
 		g.Points = append(g.Points, gesture.Point{X: nums[i], Y: nums[i+1]})
 	}
 	return g, nil
+}
+
+func parseRegion(v string) (*vision.Region, error) {
+	fields := strings.Split(v, ",")
+	if len(fields) != 4 {
+		return nil, errors.New("expected region X,Y,W,H")
+	}
+	var a [4]int
+	for i, v := range fields {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || (i >= 2 && n == 0) {
+			return nil, errors.New("invalid region X,Y,W,H")
+		}
+		a[i] = n
+	}
+	return &vision.Region{X: a[0], Y: a[1], Width: a[2], Height: a[3]}, nil
+}
+
+func parseImage(r session.Request, args []string, literal bool) (session.Request, error) {
+	var path string
+	var noOCR bool
+	action := r.Name != "screenshot"
+	for len(args) > 0 {
+		arg := args[0]
+		args = args[1:]
+		if literal || !strings.HasPrefix(arg, "-") {
+			if action || path != "" || arg == "" {
+				return r, errors.New("expected one output path")
+			}
+			path = arg
+			continue
+		}
+		switch arg {
+		case "--":
+			literal = true
+		case "--no-save":
+			r.NoSave = true
+		case "--ocr":
+			r.OCR = true
+		case "--no-ocr":
+			noOCR = true
+		case "--ocr-only":
+			r.OCROnly = true
+		case "--scroll", "--new-only":
+			if r.Name != "drag" && r.Name != "slow_drag" && r.Name != "flick" {
+				return r, errors.New("scroll measurement requires a stroke")
+			}
+			r.MeasureScroll = true
+			if arg == "--new-only" {
+				r.NewOnly = true
+			}
+		case "--guard", "--target-region", "--target-text":
+			if (r.Name != "tap" && r.Name != "tap_exact") || len(args) == 0 || strings.TrimSpace(args[0]) == "" || strings.HasPrefix(args[0], "--") {
+				return r, fmt.Errorf("invalid %s option", arg)
+			}
+			v := args[0]
+			args = args[1:]
+			switch arg {
+			case "--guard":
+				f, err := os.Open(v)
+				if err != nil {
+					return r, err
+				}
+				const maxPNG = 32 << 20
+				r.Reference, err = io.ReadAll(io.LimitReader(f, maxPNG+1))
+				f.Close()
+				if err != nil {
+					return r, err
+				}
+				if len(r.Reference) == 0 || len(r.Reference) > maxPNG {
+					return r, errors.New("invalid reference PNG size")
+				}
+			case "--target-region":
+				var err error
+				r.TargetRegion, err = parseRegion(v)
+				if err != nil {
+					return r, err
+				}
+			case "--target-text":
+				r.TargetText = v
+			}
+		case "--wait", "--timeout", "--expect-text", "--screenshot":
+			if !action || len(args) == 0 || strings.TrimSpace(args[0]) == "" || strings.HasPrefix(args[0], "--") {
+				return r, fmt.Errorf("unexpected or incomplete option %s", arg)
+			}
+			v := args[0]
+			args = args[1:]
+			switch arg {
+			case "--wait":
+				if v != "changed" && v != "stable" {
+					return r, errors.New("wait must be changed or stable")
+				}
+				r.Wait = v
+			case "--timeout":
+				n, err := strconv.Atoi(v)
+				if err != nil || n < 1 || n > 60000 {
+					return r, errors.New("timeout must be 1–60000 ms")
+				}
+				r.TimeoutMS = n
+			case "--expect-text":
+				r.ExpectText = v
+			case "--screenshot":
+				path = v
+			}
+		case "--region", "--width":
+			if len(args) == 0 {
+				return r, fmt.Errorf("missing value for %s", arg)
+			}
+			var err error
+			if arg == "--region" {
+				r.Region, err = parseRegion(args[0])
+				if err != nil {
+					return r, err
+				}
+			} else {
+				r.Width, err = strconv.Atoi(args[0])
+				if err != nil || r.Width <= 0 {
+					return r, errors.New("expected a positive preview width")
+				}
+			}
+			args = args[1:]
+		default:
+			return r, fmt.Errorf("unknown screenshot option %q", arg)
+		}
+	}
+	if noOCR && (r.OCR || r.OCROnly) {
+		return r, errors.New("conflicting OCR options")
+	}
+	if r.NoSave || r.OCROnly || (action && path == "") {
+		if path != "" || r.OCROnly && (r.NoSave || r.Width != 0) {
+			return r, errors.New("conflicting screenshot outputs")
+		}
+		return r, nil
+	}
+	if !strings.EqualFold(filepath.Ext(path), ".png") {
+		return r, errors.New("expected a .png output path or in-memory output")
+	}
+	var err error
+	r.Path, err = filepath.Abs(path)
+	return r, err
 }

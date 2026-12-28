@@ -29,10 +29,10 @@ type frame struct {
 }
 
 //export ninjatapTextHit
-func ninjatapTextHit(handle C.uintptr_t, text *C.char, n C.int, x, y, w, h C.double) {
+func ninjatapTextHit(handle C.uintptr_t, text *C.char, n C.int, x, y, w, h, confidence C.double) {
 	f := cgo.Handle(handle).Value().(*frame)
 	box := pixelBox(f.width, f.height, float64(x), float64(y), float64(w), float64(h))
-	f.hits = append(f.hits, hit{box, C.GoStringN(text, n)})
+	f.hits = append(f.hits, hit{box: box, text: C.GoStringN(text, n), confidence: float64(confidence)})
 }
 
 // Recognize runs Vision in memory, without saving a copy of the frame to disk.

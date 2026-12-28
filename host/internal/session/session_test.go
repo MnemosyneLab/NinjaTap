@@ -125,6 +125,9 @@ func TestConcurrentAndCancelledOCR(t *testing.T) {
 	if _, err := s.Call(ctx, Request{Name: "screenshot"}); err == nil || err.Error() != "device busy" {
 		t.Fatal(err)
 	}
+	if _, err := s.Call(t.Context(), Request{Name: "back"}); err == nil || err.Error() != "device busy" {
+		t.Fatal("action raced with OCR", err)
+	}
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) || s.frame.Load() != nil {
 		t.Fatal("canceled frame published", err)
@@ -143,5 +146,28 @@ func TestTransfers(t *testing.T) {
 	upload, err := s.Call(t.Context(), Request{Name: "push", LocalPath: "~/link/../file", RemotePath: "remote"})
 	if err != nil || *upload.Bytes != 0 || p.local != home+"/link/../file" || upload.Path != "remote" {
 		t.Fatal(upload, err)
+	}
+}
+
+func TestTextOnlyRegionDoesNotLeakOutsideText(t *testing.T) {
+	s := New(&stub{})
+	region := vision.Region{X: 20, Y: 40, Width: 130, Height: 100}
+	s.recognize = func(_ context.Context, raw []byte) ([]vision.Element, error) {
+		if string(raw) != "frame" {
+			t.Fatal("did not use original PNG")
+		}
+		return []vision.Element{
+			{ID: 1, Text: "private", Box: vision.Region{X: 10, Y: 40, Width: 130, Height: 22}},
+			{ID: 2, Text: "target", CX: 85, CY: 90, Box: region, Confidence: .8},
+		}, nil
+	}
+	r := Request{Name: "screenshot", OCROnly: true, Region: &region}
+	got, err := s.Call(t.Context(), r)
+	if err != nil || len(got.PNG) > 0 || len(got.Elements) != 1 || got.Text != "1 (85, 90) target" || got.Elements[0].Confidence != .8 {
+		t.Fatal(got, err)
+	}
+	region.X = 3000
+	if _, err := s.Call(t.Context(), r); err == nil {
+		t.Fatal("region outside the screen")
 	}
 }

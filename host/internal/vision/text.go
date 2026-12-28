@@ -11,13 +11,30 @@ import (
 	"unicode"
 )
 
-// Element identifies a label and its center in top-left-origin screenshot pixels.
-// IDs start at one and apply only to the frame that produced them.
+// Element describes a single observation in top-left-origin screenshot pixels.
+// IDs start at one and are local to the returned list.
 type Element struct {
-	ID   int    `json:"id"`
-	CX   int    `json:"cx"`
-	CY   int    `json:"cy"`
-	Text string `json:"text"`
+	ID         int     `json:"id"`
+	CX         int     `json:"cx"`
+	CY         int     `json:"cy"`
+	Text       string  `json:"text"`
+	Box        Region  `json:"box"`
+	Confidence float64 `json:"confidence"`
+}
+
+// InRegion copies only complete observations, keeping full-frame coordinates.
+// A center inside the area is insufficient: the text may extend outside it.
+func InRegion(elements []Element, area image.Rectangle) []Element {
+	var out []Element
+	for _, e := range elements {
+		box := e.Box.Rect()
+		if box.Empty() || !box.In(area) {
+			continue
+		}
+		e.ID = len(out) + 1
+		out = append(out, e)
+	}
+	return out
 }
 
 func Format(elements []Element) string {
@@ -32,18 +49,24 @@ func Format(elements []Element) string {
 }
 
 type hit struct {
-	box  image.Rectangle
-	text string
+	box        image.Rectangle
+	text       string
+	confidence float64
 }
 
-// Vision reports normalized bottom-left rectangles. Round origin and size
-// separately to keep centers consistent with the original host.
+// Vision reports normalized bottom-left rectangles. Clip before rounding so
+// subpixel labels on the last row or column still occupy one visible pixel.
 func pixelBox(width, height int, x, y, w, h float64) image.Rectangle {
-	px := int(math.Round(x * float64(width)))
-	py := int(math.Round((1 - y - h) * float64(height)))
-	pw := max(1, int(math.Round(w*float64(width))))
-	ph := max(1, int(math.Round(h*float64(height))))
-	return image.Rect(px, py, px+pw, py+ph).Intersect(image.Rect(0, 0, width, height))
+	left, top := max(0, x), max(0, 1-y-h)
+	right, bottom := min(1, x+w), min(1, 1-y)
+	if width <= 0 || height <= 0 || left >= right || top >= bottom {
+		return image.Rectangle{}
+	}
+	px := min(width-1, int(math.Round(left*float64(width))))
+	py := min(height-1, int(math.Round(top*float64(height))))
+	pw := max(1, int(math.Round((right-left)*float64(width))))
+	ph := max(1, int(math.Round((bottom-top)*float64(height))))
+	return image.Rect(px, py, min(width, px+pw), min(height, py+ph))
 }
 
 func readingOrder(a, b hit) int {
@@ -55,27 +78,16 @@ func readingOrder(a, b hit) int {
 
 func elements(hits []hit) []Element {
 	hits = slices.DeleteFunc(hits, func(h hit) bool { return h.box.Empty() || strings.TrimSpace(h.text) == "" })
-	// A union may now overlap an earlier box, so revisit it after each merge.
-	for i := 0; i < len(hits); i++ {
-		for j := i + 1; j < len(hits); j++ {
-			a, b := hits[i], hits[j]
-			if !a.box.Overlaps(b.box) {
-				continue
-			}
-			if readingOrder(a, b) > 0 {
-				a, b = b, a
-			}
-			hits[i] = hit{a.box.Union(b.box), a.text + " " + b.text}
-			hits = slices.Delete(hits, j, j+1)
-			i = -1
-			break
-		}
-	}
+	// A floating date label can overlap the text below it. Merging the boxes
+	// would lose each observation's location and confidence.
 	slices.SortStableFunc(hits, readingOrder)
 	out := make([]Element, len(hits))
 	for i, h := range hits {
 		center := h.box.Min.Add(h.box.Max).Div(2)
-		out[i] = Element{ID: i + 1, CX: center.X, CY: center.Y, Text: h.text}
+		out[i] = Element{
+			ID: i + 1, CX: center.X, CY: center.Y, Text: h.text,
+			Box: FromRect(h.box), Confidence: h.confidence,
+		}
 	}
 	return out
 }

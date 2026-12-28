@@ -10,6 +10,7 @@ import android.os.SystemClock;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
+import android.util.Log;
 
 import java.io.Closeable;
 import java.io.File;
@@ -22,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 final class ScreenControlBridge implements Closeable {
+    private static final String TAG = "NinjaTap";
     private static final String SYSTEM_UI = "com.android.systemui";
     private static final String PIN_PROMPT = "/system/bin/dumpsys -t 1 activity service "
             + SYSTEM_UI + "/.SystemUIService NotificationShadeWindowControllerImpl"
@@ -70,23 +72,46 @@ final class ScreenControlBridge implements Closeable {
             LocalSocket socket;
             try {
                 socket = listener.accept();
-            } catch (IOException closed) {
+            } catch (IOException | RuntimeException error) {
+                if (active.getAsBoolean() && !Thread.currentThread().isInterrupted()) {
+                    Log.w(TAG, "Screen bridge accept failed, listener exiting: "
+                            + error.getClass().getSimpleName());
+                }
                 return;
             }
+            long started = SystemClock.elapsedRealtime();
+            String phase = "checking peer";
             try (socket) {
                 if (socket.getPeerCredentials().getUid() != 0) {
                     continue;
                 }
+                phase = "sending ready";
                 socket.setSoTimeout(1000);
                 socket.getOutputStream().write('R');
-                String result = switch (socket.getInputStream().read()) {
+                phase = "waiting for command";
+                Log.d(TAG, "Screen bridge sent ready");
+                int command = socket.getInputStream().read();
+                if (command == -1) {
+                    // A probe may have expired before the app process resumed.
+                    Log.d(TAG, "Screen bridge peer closed before command");
+                    continue;
+                }
+                phase = "handling command";
+                Log.d(TAG, "Screen bridge received command");
+                String result = switch (command) {
                     case 'L' -> control(false);
                     case 'U' -> control(true);
                     default -> "screen_control_failed";
                 };
+                phase = "sending reply";
                 socket.getOutputStream().write((result + "\n").getBytes(StandardCharsets.US_ASCII));
-            } catch (IOException | RuntimeException ignored) {
-                // The peer disconnected or the operation lost its Android service.
+                phase = "closing connection";
+                Log.d(TAG, "Screen bridge sent reply");
+            } catch (IOException | RuntimeException error) {
+                // Do not log the socket address, command, result or exception message.
+                Log.w(TAG, "Screen bridge failed while " + phase + " after "
+                        + (SystemClock.elapsedRealtime() - started) + " ms: "
+                        + error.getClass().getSimpleName());
             } catch (InterruptedException stopped) {
                 Thread.currentThread().interrupt();
             }

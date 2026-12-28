@@ -9,14 +9,15 @@ import (
 
 	"github.com/MnemosyneLab/NinjaTap/host/internal/gesture"
 	"github.com/MnemosyneLab/NinjaTap/host/internal/session"
+	"github.com/MnemosyneLab/NinjaTap/host/internal/vision"
 )
 
 const guideURI = "ninjatap://guide"
 
 const instructions = `Control one paired HONOR DNY-NX9. Start with status to check connectivity or screenshot to see the screen.
 Inspect the PNG directly by default. Enable ocr=true only when text coordinates are useful.
-Coordinates are pixels in the latest full frame, measured from the top left.
-Wait for the UI to settle after each action. On rotation_changed or a timeout, take a new screenshot before proceeding. A timed-out action may already have happened.
+Coordinates are pixels in the latest full frame, measured from the top left. For taps pass guard_frame from an uncropped screenshot to check the target before input. Stop and inspect a new frame on stale_frame.
+Use wait="stable" on gestures, back or home to return a changed and settled PNG, or wait="changed" for the first change. Optionally add expect_text and timeout_ms. A timeout returns the last observation if available. Never automatically repeat input. On rotation_changed or a timeout, take a new screenshot before proceeding. A timed-out action may already have happened.
 Use lock and unlock only when requested. Leave verification, permissions and terms to the user.
 Read the operating guide at ` + guideURI + "."
 
@@ -42,13 +43,11 @@ func newServer(call func(context.Context, session.Request) (session.Result, erro
 	t := tools{s, call}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "screenshot",
-		Description: "Return a full-frame PNG. With ocr=true, also return id (center x, center y) text lines or an OCR warning. Optionally save the same PNG to an absolute .png path. Legacy no_ocr inverts ocr. Supply at most one flag.",
+		Description: "Return a PNG in memory. Optional region in full-frame pixels, width for a thumbnail, or ocr_only without an image. With ocr=true, also return full-frame text coordinates, boxes and confidence in structured content. Only complete boxes inside region are returned. Optionally save the same PNG to an absolute .png path. Legacy no_ocr inverts ocr. Supply at most one flag.",
 	}, t.screenshot)
 
 	for name, desc := range map[string]string{
 		"status":         "Check the paired connection and current screen dimensions and rotation without capturing an image.",
-		"back":           "Send Android Back.",
-		"home":           "Go to the Android home screen.",
 		"lock":           "Lock the Android screen and turn off the display.",
 		"unlock":         "Wake and unlock using the PIN configured on the phone.",
 		"read_clipboard": "Read plain text from the phone clipboard. Empty text is a successful read.",
@@ -56,8 +55,16 @@ func newServer(call func(context.Context, session.Request) (session.Result, erro
 		add(t, name, desc, func(struct{}) session.Request { return session.Request{} })
 	}
 
-	tap := func(p gesture.Point) session.Request {
-		return session.Request{Gesture: gesture.Request{Points: []gesture.Point{p}}}
+	for _, name := range []string{"back", "home"} {
+		add(t, name, "Send Android "+name+".", func(actionArgs) session.Request { return session.Request{} })
+	}
+	tap := func(a tapArgs) session.Request {
+		p := gesture.Point{X: a.X, Y: a.Y}
+		r := session.Request{Gesture: gesture.Request{Points: []gesture.Point{p}}, TargetRegion: a.TargetRegion, TargetText: a.TargetText}
+		if a.GuardFrame != nil {
+			r.GuardFrame = *a.GuardFrame
+		}
+		return r
 	}
 	add(t, "tap", "Tap a button or card. The contact may land a few pixels away.", tap)
 	add(t, "tap_exact", "Tap an exact pixel for small targets or coordinate tests.", tap)
@@ -68,7 +75,7 @@ func newServer(call func(context.Context, session.Request) (session.Result, erro
 		return session.Request{Gesture: gesture.Request{Points: []gesture.Point{{X: a.X, Y: a.Y}}, MS: a.MS}}
 	})
 	add(t, "hold_drag", "Hold the start for about ms milliseconds (default 500, range 1–10000), then drag without lifting. Start at least 140 px from either side. Useful for selecting text.", func(a holdArgs) session.Request {
-		req := stroke(a.strokeArgs)
+		req := stroke(strokeArgs{lineArgs: a.lineArgs})
 		req.Gesture.MS = gesture.HoldDragMS
 		if a.MS != nil {
 			req.Gesture.MS = *a.MS
@@ -90,9 +97,12 @@ func newServer(call func(context.Context, session.Request) (session.Result, erro
 }
 
 type screenshotArgs struct {
-	Path  string `json:"path,omitempty"`
-	OCR   *bool  `json:"ocr,omitempty"`
-	NoOCR *bool  `json:"no_ocr,omitempty"`
+	Region  *vision.Region `json:"region,omitempty"`
+	Width   int            `json:"width,omitempty"`
+	OCROnly bool           `json:"ocr_only,omitempty"`
+	Path    string         `json:"path,omitempty"`
+	OCR     *bool          `json:"ocr,omitempty"`
+	NoOCR   *bool          `json:"no_ocr,omitempty"`
 }
 
 func (t tools) screenshot(ctx context.Context, _ *mcp.CallToolRequest, a screenshotArgs) (*mcp.CallToolResult, any, error) {
@@ -100,16 +110,25 @@ func (t tools) screenshot(ctx context.Context, _ *mcp.CallToolRequest, a screens
 		return nil, nil, errors.New("ocr and no_ocr are mutually exclusive")
 	}
 	ocr := (a.OCR != nil && *a.OCR) || (a.NoOCR != nil && !*a.NoOCR)
-	res, err := t.call(ctx, session.Request{Name: "screenshot", Path: a.Path, OCR: ocr})
+	if a.OCROnly && (a.OCR != nil || a.NoOCR != nil) {
+		return nil, nil, errors.New("use ocr_only alone")
+	}
+	res, err := t.call(ctx, session.Request{Name: "screenshot", Remember: true, Path: a.Path, OCR: ocr, Region: a.Region, Width: a.Width, OCROnly: a.OCROnly})
 	if err != nil {
 		return nil, nil, err
 	}
+	return frameResult(res), nil, nil
+}
+
+func frameResult(res session.Result) *mcp.CallToolResult {
 	var content []mcp.Content
 	if res.Text != "" {
 		content = append(content, &mcp.TextContent{Text: res.Text})
 	}
-	content = append(content, &mcp.ImageContent{Data: res.PNG, MIMEType: "image/png"})
-	return &mcp.CallToolResult{Content: content}, nil, nil
+	if len(res.PNG) > 0 {
+		content = append(content, &mcp.ImageContent{Data: res.PNG, MIMEType: "image/png"})
+	}
+	return &mcp.CallToolResult{Content: content, StructuredContent: res, IsError: res.After != nil && res.After.State == "timeout"}
 }
 
 // Typed inputs let the SDK validate required parameters before any phone action.
@@ -120,27 +139,70 @@ func add[T any](t tools, name, description string, decode func(T) session.Reques
 		tool.Annotations = &mcp.ToolAnnotations{ReadOnlyHint: true}
 	}
 	mcp.AddTool(t.server, tool, func(ctx context.Context, _ *mcp.CallToolRequest, args T) (*mcp.CallToolResult, any, error) {
+		if a, ok := any(args).(tapArgs); ok && a.GuardFrame != nil && *a.GuardFrame == "" {
+			return nil, nil, errors.New("empty guard_frame")
+		}
 		req := decode(args)
+		if a, ok := any(args).(interface{ observe(*session.Request) }); ok {
+			a.observe(&req)
+			req.Remember = true
+		}
 		req.Name = name
+
 		res, err := t.call(ctx, req)
 		if err != nil {
 			return nil, nil, err
+		}
+		if res.After != nil {
+			return frameResult(res), nil, nil
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: res.Text}}}, nil, nil
 	})
 }
 
+type actionArgs struct {
+	Wait       string         `json:"wait,omitempty" jsonschema:"changed or stable (wait for change then stability)"`
+	TimeoutMS  int            `json:"timeout_ms,omitempty" jsonschema:"Observation deadline in milliseconds (default 3000)"`
+	ExpectText string         `json:"expect_text,omitempty" jsonschema:"Also require this OCR substring"`
+	Screenshot string         `json:"screenshot,omitempty" jsonschema:"Optional absolute path for the resulting PNG"`
+	Region     *vision.Region `json:"region,omitempty" jsonschema:"Full-frame pixel area to watch and return"`
+	Width      int            `json:"width,omitempty"`
+	OCR        bool           `json:"ocr,omitempty"`
+	OCROnly    bool           `json:"ocr_only,omitempty"`
+}
+
+func (a actionArgs) observe(r *session.Request) {
+	r.Wait, r.TimeoutMS, r.ExpectText = a.Wait, a.TimeoutMS, a.ExpectText
+	r.Path, r.Region, r.Width, r.OCR, r.OCROnly = a.Screenshot, a.Region, a.Width, a.OCR, a.OCROnly
+}
+
+type tapArgs struct {
+	GuardFrame   *string        `json:"guard_frame,omitempty" jsonschema:"Latest uncropped frame_id. Require an unchanged target before tapping."`
+	TargetRegion *vision.Region `json:"target_region,omitempty" jsonschema:"Original screen area containing the tap to validate against guard_frame"`
+	TargetText   string         `json:"target_text,omitempty" jsonschema:"Exact OCR label required once inside the guarded region"`
+	actionArgs
+	gesture.Point
+}
+
 type tapsArgs struct {
+	actionArgs
 	Points []gesture.Point `json:"points"`
 }
 
 type pressArgs struct {
+	actionArgs
 	X  int `json:"x"`
 	Y  int `json:"y"`
 	MS int `json:"ms"`
 }
 
 type strokeArgs struct {
+	Scroll  bool `json:"scroll,omitempty" jsonschema:"Estimate vertical content delta and overlap on drag, slow_drag or flick"`
+	NewOnly bool `json:"new_only,omitempty" jsonschema:"Crop reliable motion to newly visible rows with 64px context"`
+	lineArgs
+}
+type lineArgs struct {
+	actionArgs
 	X1 int `json:"x1"`
 	Y1 int `json:"y1"`
 	X2 int `json:"x2"`
@@ -148,15 +210,16 @@ type strokeArgs struct {
 }
 
 func stroke(a strokeArgs) session.Request {
-	return session.Request{Gesture: gesture.Request{Points: []gesture.Point{{X: a.X1, Y: a.Y1}, {X: a.X2, Y: a.Y2}}}}
+	return session.Request{MeasureScroll: a.Scroll, NewOnly: a.NewOnly, Gesture: gesture.Request{Points: []gesture.Point{{X: a.X1, Y: a.Y1}, {X: a.X2, Y: a.Y2}}}}
 }
 
 type holdArgs struct {
-	strokeArgs
+	lineArgs
 	MS *int `json:"ms,omitempty"`
 }
 
 type pinchArgs struct {
+	actionArgs
 	CX       int `json:"cx"`
 	CY       int `json:"cy"`
 	StartGap int `json:"start_gap"`

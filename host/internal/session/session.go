@@ -2,9 +2,11 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,9 +34,10 @@ type Device interface {
 }
 
 type Session struct {
+	reference reference
 	phone     Device
 	recognize func(context.Context, []byte) ([]vision.Element, error)
-	capturing sync.Mutex
+	acting    sync.Mutex
 	// Only a successful screenshot changes the coordinate frame. The player
 	// rejects a stale rotation before writing the first contact.
 	frame atomic.Pointer[Display]
@@ -45,13 +48,25 @@ func New(device Device) *Session {
 }
 
 type Request struct {
-	Name                  string
-	Gesture               gesture.Request
-	Rotation              *int
-	Path                  string
-	OCR                   bool
-	Text                  string
-	LocalPath, RemotePath string
+	MeasureScroll, NewOnly bool
+	Reference              []byte `json:"-"`
+	GuardFrame             string
+	TargetRegion           *vision.Region
+	TargetText             string
+	Remember               bool
+	Name                   string
+	Gesture                gesture.Request
+	Rotation               *int
+	Path                   string
+	OCR                    bool
+	Region                 *vision.Region
+	Width                  int
+	OCROnly                bool
+	NoSave                 bool
+	Wait, ExpectText       string
+	TimeoutMS              int
+	Text                   string
+	LocalPath, RemotePath  string
 }
 
 type Display struct {
@@ -66,8 +81,12 @@ func display(rotation int) *Display {
 }
 
 type Result struct {
-	Text string `json:"text"`
-	PNG  []byte `json:"-"`
+	Scroll  *vision.ScrollResult `json:"scroll,omitempty"`
+	FrameID string               `json:"frame_id,omitempty"`
+	After   *Observation         `json:"after,omitempty"`
+	Text    string               `json:"text"`
+	PNG     []byte               `json:"-"`
+	Preview *vision.Preview      `json:"preview,omitempty"`
 	*Display
 	ScreenOn *bool            `json:"screen_on,omitempty"`
 	Path     string           `json:"path,omitempty"`
@@ -92,9 +111,12 @@ func (s *Session) Call(ctx context.Context, r Request) (Result, error) {
 		return Result{Display: d, ScreenOn: &on, Text: fmt.Sprintf("ok %dx%d rotation=%d", d.Width, d.Height, d.Rotation)}, nil
 	case "screenshot":
 		return s.screenshot(ctx, r)
-	case "home", "back":
-		err = s.phone.Key(ctx, r.Name)
 	case "lock", "unlock":
+		if !s.acting.TryLock() {
+			return Result{}, errors.New("device busy")
+		}
+		defer s.acting.Unlock()
+		s.reference = reference{}
 		err = s.phone.SetLocked(ctx, r.Name == "lock")
 	case "read_clipboard":
 		text, err := s.phone.ReadClipboard(ctx)
@@ -104,7 +126,7 @@ func (s *Session) Call(ctx context.Context, r Request) (Result, error) {
 	case "push", "pull":
 		return s.transfer(ctx, r)
 	default:
-		err = s.play(ctx, r)
+		return s.action(ctx, r)
 	}
 	if err != nil {
 		return Result{}, err
@@ -133,31 +155,80 @@ func (s *Session) play(ctx context.Context, r Request) error {
 	return s.phone.Inject(ctx, rotation, steps, wait)
 }
 
-func (s *Session) screenshot(ctx context.Context, r Request) (Result, error) {
-	if r.Path != "" && (!filepath.IsAbs(r.Path) || !strings.EqualFold(filepath.Ext(r.Path), ".png")) {
-		return Result{}, errors.New("path must be an absolute .png path")
+func validateOutput(r Request) error {
+	if (r.NoSave || r.OCROnly) && r.Path != "" {
+		return errors.New("in-memory output cannot have a file path")
 	}
-	// Don't let an older, slower OCR call publish after a newer frame.
-	if !s.capturing.TryLock() {
+	if r.OCROnly && (r.Width != 0 || r.NoSave) {
+		return errors.New("ocr_only cannot be combined with PNG output options")
+	}
+	if r.Path != "" && (!filepath.IsAbs(r.Path) || !strings.EqualFold(filepath.Ext(r.Path), ".png")) {
+		return errors.New("path must be an absolute .png path")
+	}
+	return nil
+}
+
+func (s *Session) screenshot(ctx context.Context, r Request) (Result, error) {
+	if err := validateOutput(r); err != nil {
+		return Result{}, err
+	}
+	// Keep observation and input ordered even while OCR is running.
+	if !s.acting.TryLock() {
 		return Result{}, errors.New("device busy")
 	}
-	defer s.capturing.Unlock()
+	defer s.acting.Unlock()
 	png, rotation, err := s.phone.Capture(ctx)
 	if err != nil {
 		return Result{}, err
 	}
-	result := Result{PNG: png, Display: display(rotation), Path: r.Path}
-	if r.Path != "" {
-		if err := savePNG(r.Path, png); err != nil {
+	return s.output(ctx, r, snapshot{raw: png, rotation: rotation})
+}
+
+// Process the original frame in memory. Only the requested view may be saved.
+func (s *Session) output(ctx context.Context, r Request, frame snapshot) (Result, error) {
+	result := Result{Display: display(frame.rotation), Path: r.Path, PNG: frame.raw}
+	area, err := r.Region.Bounds(result.Width, result.Height)
+	if err != nil {
+		return Result{}, err
+	}
+	if !r.OCROnly && (r.Region != nil || r.Width != 0) {
+		layout, err := vision.Layout(r.Region, r.Width, result.Width, result.Height)
+		if err != nil {
+			return Result{}, err
+		}
+		src := frame.img
+		if src == nil {
+			src, err = png.Decode(bytes.NewReader(frame.raw))
+			if err != nil {
+				return Result{}, err
+			}
+		}
+		result.Preview = layout
+		result.PNG, err = layout.Render(src)
+		if err != nil {
 			return Result{}, err
 		}
 	}
-	if r.OCR {
-		elements, err := s.recognize(ctx, png)
+	if r.OCROnly {
+		result.PNG = nil
+	}
+	if r.Path != "" {
+		if err := savePNG(r.Path, result.PNG); err != nil {
+			return Result{}, err
+		}
+	}
+	if r.OCR || r.OCROnly {
+		elements := frame.labels
+		if !frame.recognized {
+			elements, err = s.recognize(ctx, frame.raw)
+		}
 		if err != nil {
 			result.Warning = "Text recognition failed: " + err.Error()
 			result.Text = result.Warning
 		} else {
+			if r.Region != nil {
+				elements = vision.InRegion(elements, area)
+			}
 			result.Elements = elements
 			result.Text = vision.Format(elements)
 		}
@@ -171,6 +242,7 @@ func (s *Session) screenshot(ctx context.Context, r Request) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
+	s.remember(r, &result, frame.raw)
 	s.frame.Store(result.Display)
 	return result, nil
 }
