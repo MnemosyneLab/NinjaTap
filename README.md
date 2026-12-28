@@ -9,6 +9,7 @@
 - [NinjaTap Skill](skills/ninjatap/SKILL.md) · 让 Codex 通过 CLI 操作已配对的手机
 - [Agent 操作指南](host/cmd/ninjatap/guide.md) · CLI 和 MCP 的常见操作、推荐默认值和错误恢复
 - [架构设计](docs/design/NinjaTap.md)
+- [输入观察室](observer/README.md) · 独立无 root 检测 App 与[荣耀真机对照结果](observer/evidence/README.md)
 - [DNY-NX9 实测](docs/devices/DNY-NX9.md)：屏幕、触摸轴，以及真实点击、拖动、缩放时应用读到的压力和接触面积
 - [操作这台手机](docs/operating.md)：通过 MCP 操作时已经踩过的坑
 

@@ -1,0 +1,86 @@
+# 输入观察室
+
+一个独立的 Android 实验 App，包名 `com.ninjatap.observer`。研究普通应用在**自己的测试页**能看见什么。只使用公开 SDK，不申请 root、联网、存储、无障碍服务或悬浮窗绘制权限。无需安装 NinjaTap 即可运行，不依赖播放器、配对配置或 Rust 构建。
+
+[荣耀 DNY-NX9 实测与误报分析](evidence/README.md) · [原始事件](evidence/events.jsonl) · [仪器测试](src/androidTest/java/com/ninjatap/observer/ProbeTest.java)
+
+## 构建与启动
+
+在仓库根目录执行。验证环境为 Gradle 8.14.9、JDK 21、Android Gradle Plugin 8.13.0、SDK 36 和 Build Tools 35.0.0。Java 17，minSdk 26，targetSdk 36。与控制端共用默认 Gradle 缓存。首次构建需能访问 Google Maven 和 Maven Central。
+
+```bash
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+export PATH="/opt/homebrew/opt/gradle@8/bin:$ANDROID_HOME/platform-tools:$PATH"
+gradle -p observer --build-cache assembleDebug testDebugUnitTest lintDebug
+adb devices -l
+# 确认唯一 USB 设备是自己的测试机
+adb -d install -r observer/build/outputs/apk/debug/observer-debug.apk
+adb -d shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
+  -n com.ninjatap.observer/.ObserverActivity
+```
+
+也可以从桌面打开「输入观察室」。深色靶面接收单指和多指，靶面外滑动可查看防护开关。左上角 NT 后是组号。点「下一组」写入累计统计、推进组号并清空轨迹和连续点按计数。**开关不会在换组时复位**。每次 `onStart` 分配新会话、重新注册监听并记录开关状态，`onStop` 注销。切后台、锁屏或重建界面可能切分会话，跨会话不相减。
+
+### 读出证据
+
+App 在私有目录异步写入 JSON Lines，约 256 KiB 轮换一次，只保留当前和上一份。只记录靶面内开始的触摸摘要、相对时间、开关与回调计数。无设备标识、包列表、按键内容、剪贴板、图片或原始屏幕坐标。不要在试验区绘制密码或真实图案。
+
+```bash
+# 离线复核本仓库样本，Python 3.9+，仅标准库
+python3 observer/report.py observer/evidence/events.jsonl
+
+# 自己复测时，最后点一次「下一组」，等写入完成
+umask 077
+mkdir -p observer/build/qa
+adb -d exec-out run-as com.ninjatap.observer cat files/events.jsonl > observer/build/qa/latest.jsonl
+python3 observer/report.py observer/build/qa/latest.jsonl
+```
+
+`run-as` 仅用于导出自己的 Debug 数据。若有 `files/previous.jsonl`，可先导出，再按旧到新传给脚本。突然终止可能丢失尾部，核对末尾的 `mark` 或 `stop`。脚本不猜测来源。操作者在外部记录每组是手动、NinjaTap、ADB 还是仪器测试。只比较同一组边界内的已成功注册通道。未支持、失败、无样本和零次回调是四种不同结果。
+
+## 能力边界
+
+| 性质 | 公开接口和版本 | 观测端权限 | 可说明的事实与局限 |
+|---|---|---|---|
+| 截图事件 | [Activity.ScreenCaptureCallback](https://developer.android.com/about/versions/14/features/screenshot-detection)，34+ | 安装时普通权限 `DETECT_SCREEN_CAPTURE` | 系统报告可见 Activity 的截图，可能向用户提示。没有图片和调用者。Android 14 文档限定特定硬件组合键，ADB 抓帧与仪器截图不在保证范围。 |
+| 录屏可见性 | [WindowManager.addScreenRecordingCallback](https://developer.android.com/about/versions/15/features#screen-recording-detection)，35+ | 安装时普通权限 `DETECT_SCREEN_RECORDING` | 分开记录注册返回的初始值与后续变化。作用于同 UID 的 Activity 在系统跟踪的录制中是否可见。无法据此判断整机是否在录制。 |
+| 环境 | [AccessibilityManager](https://developer.android.com/reference/android/view/accessibility/AccessibilityManager)，本项目 26+，服务列表变化监听 33+ | 无 | 开启状态、触摸探索和可查询的启用服务数量。记录状态变化及启动、换组快照，不保存服务名。开启和数量可不一致。 |
+| 请求与点击 | 靶面 `onInitializeAccessibilityNodeInfo`、`performAccessibilityAction(ACTION_CLICK)`、`performClick`；[工具标记](https://developer.android.com/reference/android/view/accessibility/AccessibilityManager#isRequestFromAccessibilityTool()) 34+ | 无 | 节点构建、语义请求、最终点击分开计数。仅在构建节点时采样工具标记，只有真实节点请求期间有意义。构建可由本地代码触发，缓存也可能减少查询。不能把标记归给某个点击。 |
+| 输入核验 | [InputManager.verifyInputEvent](https://developer.android.com/reference/android/hardware/input/InputManager#verifyInputEvent(android.view.InputEvent))，30+ | 无 | 仅对 DOWN、UP 验证系统可核验的字段子集。返回 null 记为 unverified，异常记为 error。不能验证操作者身份。 |
+| 手势与异常提示 | [MotionEvent](https://developer.android.com/reference/android/view/MotionEvent)，本项目 26+，外设分类 29+ | 无 | 记录源、设备类别、工具、时间、轨迹、轴和触点数。可描述重复与恒定特征，不能识别 Agent、控制程序或上游决策者。 |
+| 遮挡和防护 | [遮挡标记](https://developer.android.com/privacy-and-security/risks/tapjacking) 9+，部分遮挡 29+，[`setHideOverlayWindows`](https://developer.android.com/reference/android/view/Window#setHideOverlayWindows(boolean)) 31+ | 读标记无需权限，隐藏非系统悬浮窗需普通权限 `HIDE_OVERLAY_WINDOWS` | 只看送达的事件。系统已拦截的触摸不一定到达。开关调用成功不能证明当时存在悬浮窗或已拦截攻击。 |
+| 内容保护 | [FLAG_SECURE](https://developer.android.com/security/fraud-prevention/activities) 1+，[无障碍数据敏感](https://developer.android.com/reference/android/view/View#setAccessibilityDataSensitive(int)) 34+，[共享内容敏感](https://developer.android.com/reference/android/view/View#setContentSensitivity(int)) 35+ | 无 | 分别请求窗口保护、限制非工具型服务访问敏感视图、在活跃媒体投影时保护承载窗口。可独立开关。效果需在对应采集端另验。 |
+
+**需要用户授权的对照**包括用户主动同意的 [MediaProjection](https://developer.android.com/media/grow/media-projection) 共享和用户在系统设置中启用的真实无障碍服务。观察端不代办这些授权。USB 调试、测试 APK、NinjaTap 的高权限和配对只属于试验端。无需为观察端开放这些能力。
+
+**观测不到的内容**包括其他 App 的全局输入流、未经过公开回调的屏幕读取、幕后是否有人指导 Agent、可信的输入生成者身份。没有读取其他应用、开发者选项或剪贴板。侧载实验未接入 [Play Integrity](https://developer.android.com/google/play/integrity/verdicts)，没有服务端请求绑定、设备完整性、应用访问风险或近期活动判定。
+
+### 统计规则
+
+- 跟随首个 pointer ID，累计历史样本和当前样本。路径是相邻点距离之和，坐标相对靶面，单位 px。首指先离开时其路径就此结束。双指间距取恰有两指的首末当前帧，多次换指时不能当成固定指对。
+- 取消优先，其次多指。单指最大偏移超过系统 touch slop 记移动，其余按系统长按超时分为长按和点按。点按调用控件点击。此处只做形态分类。
+- 连续点按的 DOWN 间隔不超过 2 秒、起点浮点坐标完全相同，第 4 次起提示。非点按、换组或起点变化打断连续计数。
+- 单指、未取消、至少 6 个样本、至少 80 ms、路径至少 48 dp、压力和 size 最小值均大于零才比较两轴。全程两轴均不变才提示。缺轴或抬起压力为零等记作不适用。阈值用于实验，未经跨设备校准。
+
+## 复测
+
+### 仪器测试
+
+只在已解锁的自有测试机上运行。单独的测试 APK 使用 [UiAutomation](https://developer.android.com/reference/android/app/UiAutomation#FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)，保留现有服务，不修改系统设置。测试会重新打开观察页，请先结束已有组。
+
+```bash
+gradle -p observer --build-cache assembleDebugAndroidTest
+adb -d install -r -t observer/build/outputs/apk/androidTest/debug/observer-debug-androidTest.apk
+adb -d shell am instrument -w com.ninjatap.observer.test/com.ninjatap.observer.ProbeTest
+```
+
+成功为 `INSTRUMENTATION_CODE: -1`。测试先通过节点执行语义点击，再在本地调用一次普通点击。对照敏感标记，读取截图中央靶心像素后立即回收图片。普通与恢复后必须能看到靶心，安全窗口下的观测值如实输出。测试结果中的 `clicks` 和 `nodeInitializations` 取自第一次点击后，日志里的 `mark` 是整轮累计。测试包可单独卸载。
+
+### 手动与自动化分组
+
+1. 保持前台，在纯手动会话内用手指做多次单击、定点连击、长按、拖动后停住、慢拖、快甩和两指开合。另开组按真实系统截图组合键。每组结束等至少 2 秒再换组。记录设备、系统、缩放、输入工具和来源。
+2. 重新打开同一页，以同样顺序跑 NinjaTap。用 [CLI](../README.md#cli) 看当前全帧，确认前台只有合成靶面。重新取组按钮、靶心和拖动起止点，再传入截图的 rotation。页面、方向或焦点变化就停止。具体实验顺序见[实验表](evidence/README.md)。
+3. 分别在普通、安全、恢复三个状态下截图，检查组号、靶心、开关以及回调增量。每次只变一个条件。系统截图键可能保存图片。录屏要区分 shell 录屏与用户授权的媒体投影，分别核对输出像素和可见性回调。
+4. 若已有经用户同意的辅助工具或屏幕共享条件，可另开组比较工具查询、语义点击与真实触摸，并在共享期间切换内容敏感。没有条件的项目保留为未测。不要为试验调整系统防护。
+
+不要提交原始屏幕画面、配对文件或用户手势日志。
