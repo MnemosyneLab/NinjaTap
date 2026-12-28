@@ -48,3 +48,9 @@
 `screenshot --region 0,300,1264,1800 --width 632 preview.png` 先裁剪再等比缩小，不放大。区域按原图的 x,y,宽,高 指定。JSON 和 MCP 结构化结果里的 width/height 仍是全屏尺寸，preview 记录输出尺寸和原图区域。裁剪图上的位置要乘以区域尺寸与输出尺寸之比再加起点偏移，不能对裁剪图直接使用 --view。
 
 `ninjatap --json screenshot --ocr-only --region 0,300,1264,1800` 只输出完整落在选区内的文字。Mac 在原始全帧上识别再过滤，缩略图不影响识别精度。每个元素有原图坐标 cx、cy、box（x、y、width、height）和 Vision 给出的 confidence。相交文字框保留为独立结果，id 只在本次结果中有效。
+
+## 动作后观察
+
+手势、back、home 后可加 `--wait changed`（看到变化就返回）或 `--wait stable`（相对操作前有变化且连续画面稳定）。例子：`ninjatap --json --rotation 0 tap 410 980 --wait stable --timeout 4000 --expect-text 设置 --screenshot after.png`。按本次截图选择坐标。只传输出参数也会等待 stable。未指定文件则沿用内存输出，非 JSON 模式会输出二进制 PNG。可用 --region 同时限定观察与输出区域，避开活动视频和时钟。正文未必随动画结束而就绪，--expect-text 还要求在选区内的某个 OCR 框里找到指定子串。
+
+MCP 直接给动作传 wait、timeout_ms、expect_text、screenshot、region 等可选字段。观察超时默认 3000 毫秒（上限 60000），从输入完成后开始。JSON 的 after 包含 state、changed、stable 和 frames。超时且已有画面时仍返回最后一帧，state 为 timeout，CLI 退出码 3，MCP 标记错误。如果连第一帧都没拿到则返回观察错误。动作可能已生效，不要自动重试。

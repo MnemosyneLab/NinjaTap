@@ -17,7 +17,7 @@ const guideURI = "ninjatap://guide"
 const instructions = `Control one paired HONOR DNY-NX9. Start with status to check connectivity or screenshot to see the screen.
 Inspect the PNG directly by default. Enable ocr=true only when text coordinates are useful.
 Coordinates are pixels in the latest full frame, measured from the top left.
-Wait for the UI to settle after each action. On rotation_changed or a timeout, take a new screenshot before proceeding. A timed-out action may already have happened.
+Use wait="stable" on gestures, back or home to return a changed and settled PNG, or wait="changed" for the first change. Optionally add expect_text and timeout_ms. A timeout returns the last observation if available. Never automatically repeat input. On rotation_changed or a timeout, take a new screenshot before proceeding. A timed-out action may already have happened.
 Use lock and unlock only when requested. Leave verification, permissions and terms to the user.
 Read the operating guide at ` + guideURI + "."
 
@@ -48,8 +48,6 @@ func newServer(call func(context.Context, session.Request) (session.Result, erro
 
 	for name, desc := range map[string]string{
 		"status":         "Check the paired connection and current screen dimensions and rotation without capturing an image.",
-		"back":           "Send Android Back.",
-		"home":           "Go to the Android home screen.",
 		"lock":           "Lock the Android screen and turn off the display.",
 		"unlock":         "Wake and unlock using the PIN configured on the phone.",
 		"read_clipboard": "Read plain text from the phone clipboard. Empty text is a successful read.",
@@ -57,7 +55,11 @@ func newServer(call func(context.Context, session.Request) (session.Result, erro
 		add(t, name, desc, func(struct{}) session.Request { return session.Request{} })
 	}
 
-	tap := func(p gesture.Point) session.Request {
+	for _, name := range []string{"back", "home"} {
+		add(t, name, "Send Android "+name+".", func(actionArgs) session.Request { return session.Request{} })
+	}
+	tap := func(a tapArgs) session.Request {
+		p := gesture.Point{X: a.X, Y: a.Y}
 		return session.Request{Gesture: gesture.Request{Points: []gesture.Point{p}}}
 	}
 	add(t, "tap", "Tap a button or card. The contact may land a few pixels away.", tap)
@@ -111,6 +113,9 @@ func (t tools) screenshot(ctx context.Context, _ *mcp.CallToolRequest, a screens
 	if err != nil {
 		return nil, nil, err
 	}
+	return frameResult(res), nil, nil
+}
+func frameResult(res session.Result) *mcp.CallToolResult {
 	var content []mcp.Content
 	if res.Text != "" {
 		content = append(content, &mcp.TextContent{Text: res.Text})
@@ -118,7 +123,7 @@ func (t tools) screenshot(ctx context.Context, _ *mcp.CallToolRequest, a screens
 	if len(res.PNG) > 0 {
 		content = append(content, &mcp.ImageContent{Data: res.PNG, MIMEType: "image/png"})
 	}
-	return &mcp.CallToolResult{Content: content, StructuredContent: res}, nil, nil
+	return &mcp.CallToolResult{Content: content, StructuredContent: res, IsError: res.After != nil && res.After.State == "timeout"}
 }
 
 // Typed inputs let the SDK validate required parameters before any phone action.
@@ -130,26 +135,56 @@ func add[T any](t tools, name, description string, decode func(T) session.Reques
 	}
 	mcp.AddTool(t.server, tool, func(ctx context.Context, _ *mcp.CallToolRequest, args T) (*mcp.CallToolResult, any, error) {
 		req := decode(args)
+		if a, ok := any(args).(interface{ observe(*session.Request) }); ok {
+			a.observe(&req)
+		}
 		req.Name = name
 		res, err := t.call(ctx, req)
 		if err != nil {
 			return nil, nil, err
 		}
+		if res.After != nil {
+			return frameResult(res), nil, nil
+		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: res.Text}}}, nil, nil
 	})
 }
 
+type actionArgs struct {
+	Wait       string         `json:"wait,omitempty" jsonschema:"changed or stable (wait for change then stability)"`
+	TimeoutMS  int            `json:"timeout_ms,omitempty" jsonschema:"Observation deadline in milliseconds (default 3000)"`
+	ExpectText string         `json:"expect_text,omitempty" jsonschema:"Also require this OCR substring"`
+	Screenshot string         `json:"screenshot,omitempty" jsonschema:"Optional absolute path for the resulting PNG"`
+	Region     *vision.Region `json:"region,omitempty" jsonschema:"Full-frame pixel area to watch and return"`
+	Width      int            `json:"width,omitempty"`
+	OCR        bool           `json:"ocr,omitempty"`
+	OCROnly    bool           `json:"ocr_only,omitempty"`
+}
+
+func (a actionArgs) observe(r *session.Request) {
+	r.Wait, r.TimeoutMS, r.ExpectText = a.Wait, a.TimeoutMS, a.ExpectText
+	r.Path, r.Region, r.Width, r.OCR, r.OCROnly = a.Screenshot, a.Region, a.Width, a.OCR, a.OCROnly
+}
+
+type tapArgs struct {
+	actionArgs
+	gesture.Point
+}
+
 type tapsArgs struct {
+	actionArgs
 	Points []gesture.Point `json:"points"`
 }
 
 type pressArgs struct {
+	actionArgs
 	X  int `json:"x"`
 	Y  int `json:"y"`
 	MS int `json:"ms"`
 }
 
 type strokeArgs struct {
+	actionArgs
 	X1 int `json:"x1"`
 	Y1 int `json:"y1"`
 	X2 int `json:"x2"`
@@ -166,6 +201,7 @@ type holdArgs struct {
 }
 
 type pinchArgs struct {
+	actionArgs
 	CX       int `json:"cx"`
 	CY       int `json:"cy"`
 	StartGap int `json:"start_gap"`

@@ -37,6 +37,7 @@ type Session struct {
 	phone     Device
 	recognize func(context.Context, []byte) ([]vision.Element, error)
 	capturing sync.Mutex
+	acting    sync.Mutex
 	// Only a successful screenshot changes the coordinate frame. The player
 	// rejects a stale rotation before writing the first contact.
 	frame atomic.Pointer[Display]
@@ -56,6 +57,8 @@ type Request struct {
 	Width                 int
 	OCROnly               bool
 	NoSave                bool
+	Wait, ExpectText      string
+	TimeoutMS             int
 	Text                  string
 	LocalPath, RemotePath string
 }
@@ -72,6 +75,7 @@ func display(rotation int) *Display {
 }
 
 type Result struct {
+	After   *Observation    `json:"after,omitempty"`
 	Text    string          `json:"text"`
 	PNG     []byte          `json:"-"`
 	Preview *vision.Preview `json:"preview,omitempty"`
@@ -99,9 +103,11 @@ func (s *Session) Call(ctx context.Context, r Request) (Result, error) {
 		return Result{Display: d, ScreenOn: &on, Text: fmt.Sprintf("ok %dx%d rotation=%d", d.Width, d.Height, d.Rotation)}, nil
 	case "screenshot":
 		return s.screenshot(ctx, r)
-	case "home", "back":
-		err = s.phone.Key(ctx, r.Name)
 	case "lock", "unlock":
+		if !s.acting.TryLock() {
+			return Result{}, errors.New("device busy")
+		}
+		defer s.acting.Unlock()
 		err = s.phone.SetLocked(ctx, r.Name == "lock")
 	case "read_clipboard":
 		text, err := s.phone.ReadClipboard(ctx)
@@ -111,7 +117,7 @@ func (s *Session) Call(ctx context.Context, r Request) (Result, error) {
 	case "push", "pull":
 		return s.transfer(ctx, r)
 	default:
-		err = s.play(ctx, r)
+		return s.action(ctx, r)
 	}
 	if err != nil {
 		return Result{}, err

@@ -135,6 +135,12 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	if err := writeResult(out, req.Name, result, *asJSON); err != nil {
 		return fail(1, err)
 	}
+	if result.After != nil && result.After.State == "timeout" {
+		if !*asJSON {
+			fmt.Fprintln(stderr, "action executed, wait timeout")
+		}
+		return 3
+	}
 	return 0
 }
 

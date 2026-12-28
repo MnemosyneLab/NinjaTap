@@ -67,6 +67,11 @@ Coordinates are pixels from the top left of the current full frame.
   --version        Print the host version
   -h, --help       Show help (also available after COMMAND)
 
+After gestures, home or back, append --wait changed|stable [--timeout MS]
+  [--expect-text TEXT] [--screenshot FILE.png] [--region X,Y,W,H] [--width W]
+  [--ocr | --ocr-only]. Default with output options: stable, 3000 ms.
+  Without a path return PNG on stdout (base64 png in JSON). Timeout: exit 3.
+
 Commands:`)
 	for _, c := range commands {
 		fmt.Fprintf(w, "  %-40s %s\n", c.usage, c.summary)
@@ -125,8 +130,24 @@ func parse(c command, args []string, in io.Reader) (session.Request, error) {
 		if r.Name == "pull" {
 			r.LocalPath, r.RemotePath = r.RemotePath, r.LocalPath
 		}
-	case "tap", "tap_exact", "taps", "long_press", "hold_drag", "drag", "slow_drag", "flick", "pinch":
+	case "tap", "tap_exact", "taps", "long_press", "hold_drag", "drag", "slow_drag", "flick", "pinch", "home", "back":
 		var err error
+		for i, arg := range args {
+			if !literal && strings.HasPrefix(arg, "--") {
+				r, err = parseImage(r, args[i:], false)
+				if err != nil {
+					return r, err
+				}
+				args = args[:i]
+				break
+			}
+		}
+		if r.Name == "home" || r.Name == "back" {
+			if len(args) > 0 {
+				return r, errors.New("unexpected arguments")
+			}
+			return r, nil
+		}
 		r.Gesture, err = parseGesture(r.Name, args)
 		return r, err
 	default:
@@ -205,11 +226,12 @@ func parseRegion(v string) (*vision.Region, error) {
 func parseImage(r session.Request, args []string, literal bool) (session.Request, error) {
 	var path string
 	var noOCR bool
+	action := r.Name != "screenshot"
 	for len(args) > 0 {
 		arg := args[0]
 		args = args[1:]
 		if literal || !strings.HasPrefix(arg, "-") {
-			if path != "" || arg == "" {
+			if action || path != "" || arg == "" {
 				return r, errors.New("expected one output path")
 			}
 			path = arg
@@ -226,6 +248,29 @@ func parseImage(r session.Request, args []string, literal bool) (session.Request
 			noOCR = true
 		case "--ocr-only":
 			r.OCROnly = true
+		case "--wait", "--timeout", "--expect-text", "--screenshot":
+			if !action || len(args) == 0 || strings.TrimSpace(args[0]) == "" {
+				return r, fmt.Errorf("unexpected or incomplete option %s", arg)
+			}
+			v := args[0]
+			args = args[1:]
+			switch arg {
+			case "--wait":
+				if v != "changed" && v != "stable" {
+					return r, errors.New("wait must be changed or stable")
+				}
+				r.Wait = v
+			case "--timeout":
+				n, err := strconv.Atoi(v)
+				if err != nil || n < 1 || n > 60000 {
+					return r, errors.New("timeout must be 1–60000 ms")
+				}
+				r.TimeoutMS = n
+			case "--expect-text":
+				r.ExpectText = v
+			case "--screenshot":
+				path = v
+			}
 		case "--region", "--width":
 			if len(args) == 0 {
 				return r, fmt.Errorf("missing value for %s", arg)
@@ -249,6 +294,9 @@ func parseImage(r session.Request, args []string, literal bool) (session.Request
 	}
 	if noOCR && (r.OCR || r.OCROnly) {
 		return r, errors.New("conflicting OCR options")
+	}
+	if action && path == "" && !r.OCROnly {
+		r.NoSave = true
 	}
 	if r.NoSave || r.OCROnly {
 		if path != "" || r.OCROnly && (r.NoSave || r.Width != 0) {

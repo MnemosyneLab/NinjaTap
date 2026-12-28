@@ -75,6 +75,8 @@ func TestStdio(t *testing.T) {
 		want       session.Request
 	}{
 		{"status", "{}", session.Request{}},
+		{"home", `{"wait":"changed","timeout_ms":2500}`, session.Request{Wait: "changed", TimeoutMS: 2500}},
+		{"tap", `{"x":200,"y":0,"wait":"stable","expect_text":"标题","width":320}`, session.Request{Gesture: gesture.Request{Points: points[:1]}, Wait: "stable", ExpectText: "标题", Width: 320}},
 		{"tap_exact", `{"x":200,"y":0}`, session.Request{Gesture: gesture.Request{Points: points[:1]}}},
 		{"taps", `{"points":[{"x":200,"y":0},{"x":800,"y":900}]}`, session.Request{Gesture: gesture.Request{Points: points}}},
 		{"long_press", `{"x":200,"y":0,"ms":700}`, session.Request{Gesture: gesture.Request{Points: points[:1], MS: 700}}},
