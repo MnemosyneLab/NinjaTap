@@ -45,7 +45,7 @@ func TestOffline(t *testing.T) {
 	for _, line := range []string{"", "missing", "--bad", "--rotation 4 tap 1 1", "--rotation 0 home", "--view 300x650 tap 1 1",
 		"status", "--json mcp", "tap 0", "tap 5 X", "taps", "taps 1 2 3", "hold_drag 1 2 3", "drag 1 2", "long_press 1 2",
 		"back 1", "push a", "write_clipboard", "write_clipboard --stdin x", "write_clipboard --bad", "--env-file= status",
-		"screenshot --ocr --no-ocr a.png", "screenshot --bad a.png", "screenshot a.png b.png", "screenshot file.txt"} {
+		"back --expect-text --ocr-only", "back --ocr-only --no-save", "back --ocr-only --width 16", "tap 1 2 --target-text --no-save", "screenshot --ocr --no-ocr a.png", "screenshot --bad a.png", "screenshot a.png b.png", "screenshot file.txt"} {
 		cli(t, 2, "", strings.Fields(line)...)
 	}
 	if !json.Valid([]byte(cli(t, 2, "", "--json", "taps", "1"))) {

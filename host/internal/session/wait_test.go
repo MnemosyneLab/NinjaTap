@@ -76,19 +76,22 @@ func TestWaitStableNeedsChangeAndExpectedText(t *testing.T) {
 		p := &waitPhone{frames: [][]byte{base, base, base, base, loading, loading, loading, ready, ready}}
 		s := New(p)
 		checkedLoading := false
+		readyCalls := 0
 		s.recognize = func(_ context.Context, raw []byte) ([]vision.Element, error) {
 			// The same label is visible outside the region while content loads.
 			box := region
 			if bytes.Equal(raw, loading) {
 				checkedLoading = true
 				box.Y = 0
+			} else {
+				readyCalls++
 			}
 			return []vision.Element{{Text: "频道列表", Box: box, Confidence: .9}}, nil
 		}
-		r := Request{Name: "back", Wait: "stable", TimeoutMS: 2000, Region: &region, ExpectText: "列表"}
+		r := Request{Name: "back", Wait: "stable", TimeoutMS: 2000, Region: &region, ExpectText: "列表", OCR: true}
 		got, err := s.Call(t.Context(), r)
 		a := got.After
-		if err != nil || a == nil || a.State != "ready" || !a.Changed || !a.Stable || a.Frames < 8 || !checkedLoading || p.injections != 1 {
+		if err != nil || a == nil || a.State != "ready" || !a.Changed || !a.Stable || a.Frames < 8 || !checkedLoading || readyCalls != 1 || len(got.Elements) != 1 || p.injections != 1 {
 			t.Fatalf("after=%+v actions=%d err=%v", a, p.injections, err)
 		}
 	})

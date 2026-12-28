@@ -86,6 +86,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	}
 	if wantsHelp(args[1:]) {
 		fmt.Fprintf(out, "Usage: ninjatap [options] %s\n%s\n", spec.usage, spec.summary)
+		helpAction(out, spec.name())
 		return 0
 	}
 	req, err := parse(spec, args[1:], in)
@@ -141,10 +142,11 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	if err := writeResult(out, req.Name, result, *asJSON); err != nil {
 		return fail(1, err)
 	}
+	// Keep the PNG stream clean without dropping OCR and scroll details.
+	if !*asJSON && result.Path == "" && len(result.PNG) > 0 && result.Text != "" {
+		fmt.Fprintln(stderr, result.Text)
+	}
 	if result.After != nil && result.After.State == "timeout" {
-		if !*asJSON {
-			fmt.Fprintln(stderr, "action executed, wait timeout")
-		}
 		return 3
 	}
 	return 0

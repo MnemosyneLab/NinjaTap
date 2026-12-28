@@ -75,7 +75,7 @@ func newServer(call func(context.Context, session.Request) (session.Result, erro
 		return session.Request{Gesture: gesture.Request{Points: []gesture.Point{{X: a.X, Y: a.Y}}, MS: a.MS}}
 	})
 	add(t, "hold_drag", "Hold the start for about ms milliseconds (default 500, range 1–10000), then drag without lifting. Start at least 140 px from either side. Useful for selecting text.", func(a holdArgs) session.Request {
-		req := stroke(a.strokeArgs)
+		req := stroke(strokeArgs{lineArgs: a.lineArgs})
 		req.Gesture.MS = gesture.HoldDragMS
 		if a.MS != nil {
 			req.Gesture.MS = *a.MS
@@ -197,6 +197,11 @@ type pressArgs struct {
 }
 
 type strokeArgs struct {
+	Scroll  bool `json:"scroll,omitempty" jsonschema:"Estimate vertical content delta and overlap on drag, slow_drag or flick"`
+	NewOnly bool `json:"new_only,omitempty" jsonschema:"Crop reliable motion to newly visible rows with 64px context"`
+	lineArgs
+}
+type lineArgs struct {
 	actionArgs
 	X1 int `json:"x1"`
 	Y1 int `json:"y1"`
@@ -205,11 +210,11 @@ type strokeArgs struct {
 }
 
 func stroke(a strokeArgs) session.Request {
-	return session.Request{Gesture: gesture.Request{Points: []gesture.Point{{X: a.X1, Y: a.Y1}, {X: a.X2, Y: a.Y2}}}}
+	return session.Request{MeasureScroll: a.Scroll, NewOnly: a.NewOnly, Gesture: gesture.Request{Points: []gesture.Point{{X: a.X1, Y: a.Y1}, {X: a.X2, Y: a.Y2}}}}
 }
 
 type holdArgs struct {
-	strokeArgs
+	lineArgs
 	MS *int `json:"ms,omitempty"`
 }
 

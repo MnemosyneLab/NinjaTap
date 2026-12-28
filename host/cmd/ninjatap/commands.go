@@ -58,7 +58,7 @@ func lookup(name string) (command, bool) {
 }
 
 func help(w io.Writer) {
-	fmt.Fprintln(w, `Usage: ninjatap [options] COMMAND [arguments]
+	fmt.Fprint(w, `Usage: ninjatap [options] COMMAND [arguments]
 Coordinates are pixels from the top left of the current full frame.
 
   --env-file PATH  Read pairing values from this file (or NINJATAP_ENV_FILE)
@@ -68,18 +68,31 @@ Coordinates are pixels from the top left of the current full frame.
   --version        Print the host version
   -h, --help       Show help (also available after COMMAND)
 
-For tap and tap_exact: --guard FULL.png [--target-region X,Y,W,H] [--target-text TEXT]
-  Use --rotation from that full screenshot. A stale target prevents the tap.
-After gestures, home or back, append --wait changed|stable [--timeout MS]
-  [--expect-text TEXT] [--screenshot FILE.png] [--region X,Y,W,H] [--width W]
-  [--ocr | --ocr-only]. Default with output options: stable, 3000 ms.
-  Without a path return PNG on stdout (base64 png in JSON). Timeout: exit 3.
-
-Commands:`)
+`)
+	helpAction(w, "")
+	fmt.Fprintln(w, "\nCommands:")
 	for _, c := range commands {
 		fmt.Fprintf(w, "  %-40s %s\n", c.usage, c.summary)
 	}
 	fmt.Fprintln(w, "\nPairing: NINJATAP_URL, NINJATAP_SECRET, NINJATAP_TLS_FINGERPRINT. See ninjatap guide.")
+}
+
+func helpAction(w io.Writer, name string) {
+	switch name {
+	case "", "tap", "tap_exact":
+		fmt.Fprintln(w, `For tap and tap_exact: --guard FULL.png [--target-region X,Y,W,H] [--target-text TEXT]
+  Use --rotation from that full screenshot. A stale target prevents the tap.`)
+	case "drag", "slow_drag", "flick", "taps", "long_press", "hold_drag", "pinch", "home", "back":
+	default:
+		return
+	}
+	if name == "" || name == "drag" || name == "slow_drag" || name == "flick" {
+		fmt.Fprintln(w, "For vertical drag, slow_drag or flick: --scroll [--new-only] to measure overlap.")
+	}
+	fmt.Fprintln(w, `After gestures, home or back, append --wait changed|stable [--timeout MS]
+  [--expect-text TEXT] [--screenshot FILE.png] [--region X,Y,W,H] [--width W]
+  [--ocr | --ocr-only]. Default with output options: stable, 3000 ms.
+  Without a path return PNG on stdout (base64 png in JSON). Timeout: exit 3.`)
 }
 
 func wantsHelp(args []string) bool {
@@ -251,8 +264,16 @@ func parseImage(r session.Request, args []string, literal bool) (session.Request
 			noOCR = true
 		case "--ocr-only":
 			r.OCROnly = true
+		case "--scroll", "--new-only":
+			if r.Name != "drag" && r.Name != "slow_drag" && r.Name != "flick" {
+				return r, errors.New("scroll measurement requires a stroke")
+			}
+			r.MeasureScroll = true
+			if arg == "--new-only" {
+				r.NewOnly = true
+			}
 		case "--guard", "--target-region", "--target-text":
-			if (r.Name != "tap" && r.Name != "tap_exact") || len(args) == 0 || strings.TrimSpace(args[0]) == "" {
+			if (r.Name != "tap" && r.Name != "tap_exact") || len(args) == 0 || strings.TrimSpace(args[0]) == "" || strings.HasPrefix(args[0], "--") {
 				return r, fmt.Errorf("invalid %s option", arg)
 			}
 			v := args[0]
@@ -282,7 +303,7 @@ func parseImage(r session.Request, args []string, literal bool) (session.Request
 				r.TargetText = v
 			}
 		case "--wait", "--timeout", "--expect-text", "--screenshot":
-			if !action || len(args) == 0 || strings.TrimSpace(args[0]) == "" {
+			if !action || len(args) == 0 || strings.TrimSpace(args[0]) == "" || strings.HasPrefix(args[0], "--") {
 				return r, fmt.Errorf("unexpected or incomplete option %s", arg)
 			}
 			v := args[0]
@@ -328,10 +349,7 @@ func parseImage(r session.Request, args []string, literal bool) (session.Request
 	if noOCR && (r.OCR || r.OCROnly) {
 		return r, errors.New("conflicting OCR options")
 	}
-	if action && path == "" {
-		return r, nil
-	}
-	if r.NoSave || r.OCROnly {
+	if r.NoSave || r.OCROnly || (action && path == "") {
 		if path != "" || r.OCROnly && (r.NoSave || r.Width != 0) {
 			return r, errors.New("conflicting screenshot outputs")
 		}

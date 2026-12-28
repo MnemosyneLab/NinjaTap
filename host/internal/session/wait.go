@@ -25,6 +25,10 @@ type snapshot struct {
 	raw      []byte
 	img      image.Image
 	rotation int
+	// Retain the original full-frame results for output, even if a scroll
+	// later narrows the requested region.
+	labels     []vision.Element
+	recognized bool
 }
 
 func (s *Session) capture(ctx context.Context) (snapshot, error) {
@@ -36,11 +40,11 @@ func (s *Session) capture(ctx context.Context) (snapshot, error) {
 	if err != nil {
 		return snapshot{}, err
 	}
-	return snapshot{raw, img, rotation}, nil
+	return snapshot{raw: raw, img: img, rotation: rotation}, nil
 }
 
 func (r Request) wantsObservation() bool {
-	return r.Wait != "" || r.ExpectText != "" || r.TimeoutMS != 0 || r.Path != "" || r.NoSave ||
+	return r.MeasureScroll || r.NewOnly || r.Wait != "" || r.ExpectText != "" || r.TimeoutMS != 0 || r.Path != "" || r.NoSave ||
 		r.OCROnly || r.OCR || r.Region != nil || r.Width != 0
 }
 
@@ -51,6 +55,15 @@ func (s *Session) action(ctx context.Context, r Request) (Result, error) {
 		return Result{}, errors.New("device busy")
 	}
 	defer s.acting.Unlock()
+	if r.MeasureScroll || r.NewOnly {
+		if r.Name != "drag" && r.Name != "slow_drag" && r.Name != "flick" {
+			return Result{}, errors.New("scroll measurement requires a drag, slow_drag or flick")
+		}
+		if r.Wait == "changed" {
+			return Result{}, errors.New("scroll measurement requires settled frames")
+		}
+		r.MeasureScroll = true
+	}
 	observe := r.wantsObservation()
 	if !observe && !r.guarded() {
 		return Result{Text: "ok"}, s.perform(ctx, r)
@@ -154,6 +167,10 @@ func (s *Session) observe(ctx context.Context, r Request, before snapshot, area 
 		obs.Stable = time.Since(quietSince) >= 160*time.Millisecond
 		last = next
 		matched := obs.Changed && (r.Wait == "changed" || obs.Stable)
+		if r.MeasureScroll && obs.Stable && r.ExpectText == "" && obs.Frames >= 3 {
+			// No visible displacement is itself an observation, not proof of the end.
+			matched = true
+		}
 		if matched && r.ExpectText != "" {
 			labels, err := s.recognize(watch, last.raw)
 			if err != nil {
@@ -162,6 +179,7 @@ func (s *Session) observe(ctx context.Context, r Request, before snapshot, area 
 				}
 				return Result{}, err
 			}
+			last.labels, last.recognized = labels, true
 			matched = false
 			if r.Region != nil {
 				labels = vision.InRegion(labels, area)
@@ -188,7 +206,13 @@ func (s *Session) observe(ctx context.Context, r Request, before snapshot, area 
 	if last.raw == nil {
 		return Result{}, errors.New("timeout before the first post-action frame")
 	}
-	result, err := s.output(ctx, r, last.raw, last.rotation)
+	var result Result
+	var err error
+	if r.MeasureScroll {
+		result, err = s.scrollOutput(ctx, r, before, last, area, obs.State == "ready")
+	} else {
+		result, err = s.output(ctx, r, last)
+	}
 	if err != nil {
 		return Result{}, err
 	}

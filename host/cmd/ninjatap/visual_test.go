@@ -108,6 +108,14 @@ func TestVisualCLIThroughTLS(t *testing.T) {
 			t.Fatal("stale guard", msg, count.Load())
 		}
 	})
+	t.Run("separate PNG and progress", func(t *testing.T) {
+		count := visualPhone(t, before, after)
+		var out, stderr bytes.Buffer
+		status := run(t.Context(), append(tap[1:], "--wait", "changed"), nil, &out, &stderr)
+		if status != 0 || !bytes.Equal(out.Bytes(), after) || !strings.Contains(stderr.String(), "wait ready") || count.Load() != 1 {
+			t.Fatalf("exit %d, stderr %q, injections %d", status, stderr.String(), count.Load())
+		}
+	})
 	t.Run("timeout never repeats tap", func(t *testing.T) {
 		count := visualPhone(t, before, before)
 		var out, stderr bytes.Buffer

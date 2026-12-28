@@ -81,7 +81,7 @@ ninjatap write_clipboard '要粘贴的文字'
 printf '%s' '也可以从标准输入读取' | ninjatap write_clipboard --stdin
 ```
 
-`status` 只请求屏幕状态，不截图。亮屏时返回尺寸和方向，灭屏时返回 `ok screen_off`，两者都表示连接成功。全局选项放在命令前。使用 `--json` 时结果写入标准输出，错误以 `{"error":"..."}` 写入标准错误。截图结果包含 `path`、`width`、`height` 和 `rotation`。PNG 只写到指定文件。可选的 OCR 结果在 `elements` 中，识别失败时有 `warning`。
+`status` 只请求屏幕状态，不截图。亮屏时返回尺寸和方向，灭屏时返回 `ok screen_off`，两者都表示连接成功。全局选项放在命令前。使用 `--json` 时结果写入标准输出，错误以 `{"error":"..."}` 写入标准错误。截图结果包含全帧的 `width`、`height` 和 `rotation`，写文件时还会返回 `path`。可选的 OCR 结果在 `elements` 中，识别失败时有 `warning`。
 
 按图操作时，建议将截图结果中的 `rotation` 传给手势。如果在两次调用之间旋转了手机，播放器会拒绝执行。下面三条命令示范同一目标的不同坐标来源，请按实际画面选择操作。
 
@@ -99,6 +99,32 @@ ninjatap --json screenshot --ocr ./labels.png
 `screenshot` 默认只把全帧 PNG 写到指定路径，并在标准输出打印保存位置。加上 `--ocr` 才会识别文字并打印中心坐标。OCR 失败时仍会保存 PNG，并打印识别失败提示。旧参数 `--no-ocr` 仍可用，但不能与 `--ocr` 同时使用。坐标以当前截图左上角为原点，竖屏为 1264×2736，横屏为 2736×1264。改变方向后重新截图再点按。命令成功时退出码为 0，运行错误写到标准错误并返回 1，参数或连接配置缺失时返回 2。`read_clipboard` 原样输出纯文本，空剪贴板的输出为空。
 
 `long_press` 和 `hold_drag` 的按住时长最多 10000 毫秒。双指缩放的完整轨迹要能放进屏幕。截图、触控和剪贴板可以并行，每类同时最多执行一个请求。同类请求重叠时返回 `device busy`。
+
+### 在电脑上核对画面
+
+以下选项按需启用。原来只执行手势的命令仍然只执行一次手势。手机继续通过现有接口传回全帧，裁剪、缩放、OCR 和帧间比较都在电脑上完成。示例中的方向、区域和坐标要按实际画面替换。
+
+```bash
+# 保存原图，再核对页面和点击位置，等待画面发生变化且稳定
+ninjatap --json screenshot before.png
+ninjatap --json --rotation 0 tap 410 980 --guard before.png \
+  --target-region 260,900,380,180 --wait stable --timeout 4000 --screenshot after.png
+
+# 在内存中裁剪并等比缩小，或只读取正文区域的文字
+ninjatap --json screenshot --no-save --region 0,400,1264,1900 --width 632
+ninjatap --json screenshot --ocr-only --region 0,400,1264,1900
+
+# 测量纵向位移，保存新露出的区域和少量上下文
+ninjatap --json --rotation 0 drag 600 1800 600 900 --region 0,400,1264,1900 \
+  --scroll --new-only --ocr --screenshot next.png
+```
+
+- `--guard` 需要原尺寸全帧 PNG 和当时的 `--rotation`，适用于 `tap` 和 `tap_exact`。可用 `--target-text` 要求点击位置有唯一匹配的完整文字框。收到 `stale_frame` 时没有执行点击，请重新截图定位。
+- `--wait changed` 在首次变化后返回，`--wait stable` 还要等画面稳定。也可用 `--expect-text` 等待一段文字。传入动作后输出选项时默认等稳定，时限为 3000 毫秒。超时且已有画面时返回最后一帧，`after.state` 为 `timeout`，退出码为 3。动作已经执行，先核对结果再决定下一步。
+- `--no-save` 和未指定路径的动作后截图使用标准输出。JSON 模式返回 Base64 编码的 `png`，普通模式直接输出 PNG 字节，说明文字写到标准错误。`--ocr-only` 省略图片。`--region` 按原图的 x、y、宽、高指定区域，`preview` 记录输出尺寸和来源区域。OCR 提供中心点、`box` 和 `confidence`，只返回完整落入区域的文字框。
+- `--scroll` 按相邻两帧估算滚动距离和重叠比例，内容上移时 `delta_y` 为负。启用 OCR 后按位置和文字去重。`--new-only` 只在位移可信时裁剪，`uncertain` 时保留整个请求区域。`unchanged` 仅表示画面未变。
+
+更多参数和边界情况见 [操作指南](host/cmd/ninjatap/guide.md)。
 
 ### 文件互传
 
@@ -136,6 +162,8 @@ ln -s "$PWD/skills/ninjatap" "${CODEX_HOME:-$HOME/.codex}/skills/ninjatap"
 ```
 
 MCP 提供同名的触控、导航、剪贴板和文件工具。`screenshot` 默认只返回全帧 PNG，也可以把这一帧写到绝对路径。传入 `ocr: true` 才会同时识别文字并返回其中心点。OCR 失败时仍返回 PNG 和错误提示。旧参数 `no_ocr: true`（关闭）和 `no_ocr: false`（开启）仍可用，但不能与 `ocr` 同时传入。整段文字用剪贴板再粘贴。选中一段可见文字用 `hold_drag`。连续几点用 `taps`，见 [操作这台手机](docs/operating.md)。
+
+MCP 的截图和动作后观察可传 `region`（含 `x`、`y`、`width`、`height`）、`width` 或 `ocr_only`。把最近一帧未裁剪图片的 `structuredContent.frame_id` 传给 `tap` 或 `tap_exact` 的 `guard_frame` 做点击前校验。手势、`back` 和 `home` 支持 `wait`、`timeout_ms`、`expect_text` 和 `screenshot`。`drag`、`slow_drag` 和 `flick` 另支持 `scroll` 和 `new_only`。同一 MCP 会话内，截图、手势、导航和锁屏控制互斥，重叠时返回 `device busy`。
 
 Agent 可以离线运行 `ninjatap guide`，或通过 MCP 读取资源 `ninjatap://guide`。
 

@@ -82,6 +82,7 @@ func TestStdio(t *testing.T) {
 		{"taps", `{"points":[{"x":200,"y":0},{"x":800,"y":900}]}`, session.Request{Gesture: gesture.Request{Points: points}}},
 		{"long_press", `{"x":200,"y":0,"ms":700}`, session.Request{Gesture: gesture.Request{Points: points[:1], MS: 700}}},
 		{"drag", stroke, session.Request{Gesture: gesture.Request{Points: points}}},
+		{"drag", `{"x1":200,"y1":0,"x2":800,"y2":900,"scroll":true,"new_only":true}`, session.Request{MeasureScroll: true, NewOnly: true, Gesture: gesture.Request{Points: points}}},
 		{"hold_drag", stroke, session.Request{Gesture: gesture.Request{Points: points, MS: 500}}},
 		{"hold_drag", `{"x1":200,"y1":0,"x2":800,"y2":900,"ms":900}`, session.Request{Gesture: gesture.Request{Points: points, MS: 900}}},
 		{"pinch", `{"cx":200,"cy":0,"start_gap":50,"end_gap":80}`, session.Request{Gesture: gesture.Request{Points: points[:1], StartGap: 50, EndGap: 80}}},

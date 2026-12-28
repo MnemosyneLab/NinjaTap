@@ -48,24 +48,25 @@ func New(device Device) *Session {
 }
 
 type Request struct {
-	Reference             []byte `json:"-"`
-	GuardFrame            string
-	TargetRegion          *vision.Region
-	TargetText            string
-	Remember              bool
-	Name                  string
-	Gesture               gesture.Request
-	Rotation              *int
-	Path                  string
-	OCR                   bool
-	Region                *vision.Region
-	Width                 int
-	OCROnly               bool
-	NoSave                bool
-	Wait, ExpectText      string
-	TimeoutMS             int
-	Text                  string
-	LocalPath, RemotePath string
+	MeasureScroll, NewOnly bool
+	Reference              []byte `json:"-"`
+	GuardFrame             string
+	TargetRegion           *vision.Region
+	TargetText             string
+	Remember               bool
+	Name                   string
+	Gesture                gesture.Request
+	Rotation               *int
+	Path                   string
+	OCR                    bool
+	Region                 *vision.Region
+	Width                  int
+	OCROnly                bool
+	NoSave                 bool
+	Wait, ExpectText       string
+	TimeoutMS              int
+	Text                   string
+	LocalPath, RemotePath  string
 }
 
 type Display struct {
@@ -80,11 +81,12 @@ func display(rotation int) *Display {
 }
 
 type Result struct {
-	FrameID string          `json:"frame_id,omitempty"`
-	After   *Observation    `json:"after,omitempty"`
-	Text    string          `json:"text"`
-	PNG     []byte          `json:"-"`
-	Preview *vision.Preview `json:"preview,omitempty"`
+	Scroll  *vision.ScrollResult `json:"scroll,omitempty"`
+	FrameID string               `json:"frame_id,omitempty"`
+	After   *Observation         `json:"after,omitempty"`
+	Text    string               `json:"text"`
+	PNG     []byte               `json:"-"`
+	Preview *vision.Preview      `json:"preview,omitempty"`
 	*Display
 	ScreenOn *bool            `json:"screen_on,omitempty"`
 	Path     string           `json:"path,omitempty"`
@@ -179,12 +181,12 @@ func (s *Session) screenshot(ctx context.Context, r Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	return s.output(ctx, r, png, rotation)
+	return s.output(ctx, r, snapshot{raw: png, rotation: rotation})
 }
 
 // Process the original frame in memory. Only the requested view may be saved.
-func (s *Session) output(ctx context.Context, r Request, raw []byte, rotation int) (Result, error) {
-	result := Result{Display: display(rotation), Path: r.Path, PNG: raw}
+func (s *Session) output(ctx context.Context, r Request, frame snapshot) (Result, error) {
+	result := Result{Display: display(frame.rotation), Path: r.Path, PNG: frame.raw}
 	area, err := r.Region.Bounds(result.Width, result.Height)
 	if err != nil {
 		return Result{}, err
@@ -194,9 +196,12 @@ func (s *Session) output(ctx context.Context, r Request, raw []byte, rotation in
 		if err != nil {
 			return Result{}, err
 		}
-		src, err := png.Decode(bytes.NewReader(raw))
-		if err != nil {
-			return Result{}, err
+		src := frame.img
+		if src == nil {
+			src, err = png.Decode(bytes.NewReader(frame.raw))
+			if err != nil {
+				return Result{}, err
+			}
 		}
 		result.Preview = layout
 		result.PNG, err = layout.Render(src)
@@ -213,7 +218,10 @@ func (s *Session) output(ctx context.Context, r Request, raw []byte, rotation in
 		}
 	}
 	if r.OCR || r.OCROnly {
-		elements, err := s.recognize(ctx, raw)
+		elements := frame.labels
+		if !frame.recognized {
+			elements, err = s.recognize(ctx, frame.raw)
+		}
 		if err != nil {
 			result.Warning = "Text recognition failed: " + err.Error()
 			result.Text = result.Warning
@@ -234,7 +242,7 @@ func (s *Session) output(ctx context.Context, r Request, raw []byte, rotation in
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	s.remember(r, &result, raw)
+	s.remember(r, &result, frame.raw)
 	s.frame.Store(result.Display)
 	return result, nil
 }
