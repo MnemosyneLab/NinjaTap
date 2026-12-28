@@ -9,6 +9,7 @@ import (
 
 	"github.com/MnemosyneLab/NinjaTap/host/internal/gesture"
 	"github.com/MnemosyneLab/NinjaTap/host/internal/session"
+	"github.com/MnemosyneLab/NinjaTap/host/internal/vision"
 )
 
 const guideURI = "ninjatap://guide"
@@ -42,7 +43,7 @@ func newServer(call func(context.Context, session.Request) (session.Result, erro
 	t := tools{s, call}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "screenshot",
-		Description: "Return a full-frame PNG. With ocr=true, also return id (center x, center y) text lines or an OCR warning. Optionally save the same PNG to an absolute .png path. Legacy no_ocr inverts ocr. Supply at most one flag.",
+		Description: "Return a PNG in memory. Optional region in full-frame pixels, width for a thumbnail, or ocr_only without an image. With ocr=true, also return id (center x, center y) text lines or an OCR warning. Optionally save the same PNG to an absolute .png path. Legacy no_ocr inverts ocr. Supply at most one flag.",
 	}, t.screenshot)
 
 	for name, desc := range map[string]string{
@@ -90,9 +91,12 @@ func newServer(call func(context.Context, session.Request) (session.Result, erro
 }
 
 type screenshotArgs struct {
-	Path  string `json:"path,omitempty"`
-	OCR   *bool  `json:"ocr,omitempty"`
-	NoOCR *bool  `json:"no_ocr,omitempty"`
+	Region  *vision.Region `json:"region,omitempty"`
+	Width   int            `json:"width,omitempty"`
+	OCROnly bool           `json:"ocr_only,omitempty"`
+	Path    string         `json:"path,omitempty"`
+	OCR     *bool          `json:"ocr,omitempty"`
+	NoOCR   *bool          `json:"no_ocr,omitempty"`
 }
 
 func (t tools) screenshot(ctx context.Context, _ *mcp.CallToolRequest, a screenshotArgs) (*mcp.CallToolResult, any, error) {
@@ -100,7 +104,10 @@ func (t tools) screenshot(ctx context.Context, _ *mcp.CallToolRequest, a screens
 		return nil, nil, errors.New("ocr and no_ocr are mutually exclusive")
 	}
 	ocr := (a.OCR != nil && *a.OCR) || (a.NoOCR != nil && !*a.NoOCR)
-	res, err := t.call(ctx, session.Request{Name: "screenshot", Path: a.Path, OCR: ocr})
+	if a.OCROnly && (a.OCR != nil || a.NoOCR != nil) {
+		return nil, nil, errors.New("use ocr_only alone")
+	}
+	res, err := t.call(ctx, session.Request{Name: "screenshot", Path: a.Path, OCR: ocr, Region: a.Region, Width: a.Width, OCROnly: a.OCROnly})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -108,8 +115,10 @@ func (t tools) screenshot(ctx context.Context, _ *mcp.CallToolRequest, a screens
 	if res.Text != "" {
 		content = append(content, &mcp.TextContent{Text: res.Text})
 	}
-	content = append(content, &mcp.ImageContent{Data: res.PNG, MIMEType: "image/png"})
-	return &mcp.CallToolResult{Content: content}, nil, nil
+	if len(res.PNG) > 0 {
+		content = append(content, &mcp.ImageContent{Data: res.PNG, MIMEType: "image/png"})
+	}
+	return &mcp.CallToolResult{Content: content, StructuredContent: res}, nil, nil
 }
 
 // Typed inputs let the SDK validate required parameters before any phone action.

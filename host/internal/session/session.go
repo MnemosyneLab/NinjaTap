@@ -2,9 +2,11 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,6 +52,10 @@ type Request struct {
 	Rotation              *int
 	Path                  string
 	OCR                   bool
+	Region                *vision.Region
+	Width                 int
+	OCROnly               bool
+	NoSave                bool
 	Text                  string
 	LocalPath, RemotePath string
 }
@@ -66,8 +72,9 @@ func display(rotation int) *Display {
 }
 
 type Result struct {
-	Text string `json:"text"`
-	PNG  []byte `json:"-"`
+	Text    string          `json:"text"`
+	PNG     []byte          `json:"-"`
+	Preview *vision.Preview `json:"preview,omitempty"`
 	*Display
 	ScreenOn *bool            `json:"screen_on,omitempty"`
 	Path     string           `json:"path,omitempty"`
@@ -133,9 +140,25 @@ func (s *Session) play(ctx context.Context, r Request) error {
 	return s.phone.Inject(ctx, rotation, steps, wait)
 }
 
-func (s *Session) screenshot(ctx context.Context, r Request) (Result, error) {
+func validateOutput(r Request) error {
+	if r.Region != nil && (r.OCR || r.OCROnly) {
+		return errors.New("OCR requires the full frame")
+	}
+	if (r.NoSave || r.OCROnly) && r.Path != "" {
+		return errors.New("in-memory output cannot have a file path")
+	}
+	if r.OCROnly && (r.Width != 0 || r.NoSave) {
+		return errors.New("ocr_only cannot be combined with PNG output options")
+	}
 	if r.Path != "" && (!filepath.IsAbs(r.Path) || !strings.EqualFold(filepath.Ext(r.Path), ".png")) {
-		return Result{}, errors.New("path must be an absolute .png path")
+		return errors.New("path must be an absolute .png path")
+	}
+	return nil
+}
+
+func (s *Session) screenshot(ctx context.Context, r Request) (Result, error) {
+	if err := validateOutput(r); err != nil {
+		return Result{}, err
 	}
 	// Don't let an older, slower OCR call publish after a newer frame.
 	if !s.capturing.TryLock() {
@@ -146,14 +169,37 @@ func (s *Session) screenshot(ctx context.Context, r Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	result := Result{PNG: png, Display: display(rotation), Path: r.Path}
-	if r.Path != "" {
-		if err := savePNG(r.Path, png); err != nil {
+	return s.output(ctx, r, png, rotation)
+}
+
+// Process the original frame in memory. Only the requested view may be saved.
+func (s *Session) output(ctx context.Context, r Request, raw []byte, rotation int) (Result, error) {
+	result := Result{Display: display(rotation), Path: r.Path, PNG: raw}
+	if r.Region != nil || r.Width != 0 {
+		layout, err := vision.Layout(r.Region, r.Width, result.Width, result.Height)
+		if err != nil {
+			return Result{}, err
+		}
+		src, err := png.Decode(bytes.NewReader(raw))
+		if err != nil {
+			return Result{}, err
+		}
+		result.Preview = layout
+		result.PNG, err = layout.Render(src)
+		if err != nil {
 			return Result{}, err
 		}
 	}
-	if r.OCR {
-		elements, err := s.recognize(ctx, png)
+	if r.OCROnly {
+		result.PNG = nil
+	}
+	if r.Path != "" {
+		if err := savePNG(r.Path, result.PNG); err != nil {
+			return Result{}, err
+		}
+	}
+	if r.OCR || r.OCROnly {
+		elements, err := s.recognize(ctx, raw)
 		if err != nil {
 			result.Warning = "Text recognition failed: " + err.Error()
 			result.Text = result.Warning

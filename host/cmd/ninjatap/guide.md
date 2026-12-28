@@ -40,3 +40,9 @@
 - `screen_unlock_failed` 或 `screen_pin_reset_required` 时，请用户手动解锁，在手机上核对 PIN 设置后重启 NinjaTap 服务。遇到 `screen_pin_keypad_unavailable` 时，请用户手动解锁。
 - 触控返回 `contact` 或 `device busy` 时，等现有操作结束，再根据新画面决定下一步。网络在操作途中断开时，动作可能已经发生。先重连并截图确认，尤其注意发送、删除和其他有副作用的操作。
 - 遇到验证码、登录挑战、授权或条款确认，交给用户处理。只执行用户已授权的操作。
+
+## 内存截图与局部预览
+
+`screenshot --no-save` 将 PNG 写入标准输出（`--json` 时为 `png` 字段的 Base64）。`screenshot --ocr-only` 只返回识别结果。二者均不写文件。MCP 省略 path 即可，`ocr_only` 可省去图片。
+
+`screenshot --region 0,300,1264,1800 --width 632 preview.png` 先裁剪再等比缩小，不放大。区域按原图的 x,y,宽,高 指定。JSON 和 MCP 结构化结果里的 width/height 仍是全屏尺寸，preview 记录输出尺寸和原图区域。裁剪图上的位置要乘以区域尺寸与输出尺寸之比再加起点偏移，不能对裁剪图直接使用 --view。

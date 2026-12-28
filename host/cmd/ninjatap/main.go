@@ -139,6 +139,16 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 }
 
 func writeResult(out io.Writer, name string, result session.Result, asJSON bool) error {
+	if result.Path == "" && len(result.PNG) > 0 {
+		if asJSON {
+			return json.NewEncoder(out).Encode(struct {
+				session.Result
+				PNGData []byte `json:"png"`
+			}{result, result.PNG})
+		}
+		_, err := out.Write(result.PNG)
+		return err
+	}
 	if asJSON {
 		return json.NewEncoder(out).Encode(result)
 	}
