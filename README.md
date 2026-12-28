@@ -28,7 +28,27 @@ PIN 由 Android Keystore 加密，电脑只发锁屏或解锁指令。手机点�
 
 当 Rust 播放器暂时联系不上 App 内的屏幕控制线程时，会向本应用发送一次显式唤醒广播并重新检查连接。广播本身不执行锁屏或解锁。已发送的命令不会自动重放。若出现 `screen_bridge_result_timeout`，动作可能已执行，请先核对手机状态。详细错误码和日志见[屏幕控制与唤醒](docs/design/NinjaTap.md#屏幕控制与唤醒)。
 
-唤醒功能需要更新手机 APK 并重新开启服务。构建时先在 `phone/` 执行 `cargo build --locked --release --target aarch64-linux-android`，再在仓库根目录执行 `gradle -p android :app:assembleDebug`。Gradle 从前一步的输出复制播放器到 APK。构建环境需有 Android SDK 36、可用的 NDK 和对应的 Rust 目标。
+### 荣耀手机 Release 签名与升级
+
+荣耀手机已安装发布签名的 NinjaTap。Debug 包无法保留数据覆盖安装。遇到 `INSTALL_FAILED_UPDATE_INCOMPATIBLE` 时先核对证书，不要卸载或清除应用数据。
+
+在仓库根目录执行以下命令。此处使用本机的 Gradle 8、Android SDK 36、Build Tools 35.0.0、NDK 和 Rust ARM64 目标。Gradle 会复制第一步生成的播放器。
+
+```bash
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
+export CC_aarch64_linux_android=/opt/homebrew/share/android-ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android36-clang
+export AR_aarch64_linux_android="$(dirname "$CC_aarch64_linux_android")/llvm-ar"
+(cd phone && cargo build --locked --release --target aarch64-linux-android) &&
+  /opt/homebrew/opt/gradle@8/bin/gradle -p android :app:assembleRelease &&
+  bash android/sign-release.sh
+```
+
+在本机的 `android/.signing-name` 中保存一行密钥库文件名（去掉 `.jks` 后缀），同时用作钥匙串账户名。此文件由 Git 忽略。[签名脚本](android/sign-release.sh) 从 `~/.android/` 加载密钥库，从 macOS 钥匙串服务 `com.ninjatap.player.release` 读取口令，读取失败时提示隐藏输入。密钥库和私钥使用同一口令，通过标准输入传给 `apksigner`。请单独备份密钥库和口令。
+
+脚本仅在 APK 对齐、签名和发布证书 SHA-256 均验证通过后更新 `build/artifacts/NinjaTap-arm64-release.apk`。仅核对已有包可运行 `bash android/sign-release.sh --verify APK文件路径`，无需口令。
+
+确认本次签名成功且 `adb devices -l` 只有一台已授权的荣耀手机后，执行 `adb install -r build/artifacts/NinjaTap-arm64-release.apk`。打开 NinjaTap，点击「开启服务」，用 `ninjatap --json status` 检查 Wi-Fi 连接。
 
 ## 电脑
 
