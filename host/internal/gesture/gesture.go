@@ -1,5 +1,6 @@
 // Package gesture generates /inject sequences for the HONOR DNY-NX9.
-// All coordinates are full-frame pixels. The player rotates and scales them.
+// All coordinates are full-frame pixels with optional 1/8-pixel subpixel offsets.
+// The player rotates and scales them to native raw axes.
 package gesture
 
 import (
@@ -9,14 +10,15 @@ import (
 )
 
 const (
-	Width       = 1264
-	Height      = 2736
-	MaxTaps     = 32
-	MaxHoldMS   = 10_000
-	HoldDragMS  = 500
-	HoldEdge    = 140
-	MaxPinchGap = 3013 // ceil of the display diagonal between extreme pixels
-	frameMS     = 17
+	Width         = 1264
+	Height        = 2736
+	SubpixelScale = 8
+	MaxTaps       = 32
+	MaxHoldMS     = 10_000
+	HoldDragMS    = 500
+	HoldEdge      = 140
+	MaxPinchGap   = 3013 // ceil of the display diagonal between extreme pixels
+	frameMS       = 17
 )
 
 type Point struct {
@@ -35,6 +37,8 @@ type Request struct {
 
 type Contact struct {
 	Point
+	SubX        int `json:"sub_x,omitempty"`
+	SubY        int `json:"sub_y,omitempty"`
 	Pressure    int `json:"pressure"`
 	Major       int `json:"major"`
 	Minor       int `json:"minor"`
@@ -63,10 +67,6 @@ func (s Step) MarshalJSON() ([]byte, error) {
 
 func (p Point) inside(size Point) bool {
 	return p.X >= 0 && p.X < size.X && p.Y >= 0 && p.Y < size.Y
-}
-
-func (p Point) clamp(size Point) Point {
-	return Point{min(size.X-1, max(0, p.X)), min(size.Y-1, max(0, p.Y))}
 }
 
 // Size returns the full-frame dimensions, or zeroes for an unknown rotation.
@@ -125,13 +125,16 @@ func (s sampler) build(req Request, rotation int) ([]Step, int, error) {
 	case "tap", "tap_exact", "taps":
 		for i, p := range req.Points {
 			if i > 0 {
-				steps = append(steps, Step{Action: "sleep", MS: s.draw(40, 110)})
+				steps = append(steps, Step{Action: "sleep", MS: s.draw(85, 195)})
 			}
-			if req.Name != "tap_exact" {
+			var path []samplePoint
+			if req.Name == "tap_exact" {
+				path = s.exactTap(p)
+			} else {
 				p.X += s.draw(-4, 4)
 				p.Y += s.draw(-4, 4)
+				path = s.tapPath(p, size)
 			}
-			path := repeat(nil, p, s.frames(60, 25, 1)+1)
 			steps = append(steps, s.sequence(size, false, path)...)
 		}
 	case "pinch":
@@ -144,12 +147,12 @@ func (s sampler) build(req Request, rotation int) ([]Step, int, error) {
 		}
 		steps = s.sequence(size, false, left, right)
 	case "long_press":
-		steps = s.sequence(size, true, s.hold(start, req.MS))
+		steps = s.sequence(size, true, s.hold(start, req.MS, size))
 	default:
 		if req.Name == "hold_drag" && (start.X < HoldEdge || start.X >= size.X-HoldEdge) {
 			return nil, 0, fmt.Errorf("hold_drag must start at least %d px from the left and right edges", HoldEdge)
 		}
-		steps = s.sequence(size, req.Name == "hold_drag", s.stroke(req))
+		steps = s.sequence(size, req.Name == "hold_drag", s.stroke(req, size))
 	}
 
 	waitMS := 0
@@ -160,24 +163,31 @@ func (s sampler) build(req Request, rotation int) ([]Step, int, error) {
 }
 
 // The player groups adjacent contacts into one frame, delimited by sleep or up.
-func (s sampler) sequence(size Point, wander bool, paths ...[]Point) []Step {
+// Every gesture sleeps briefly before lifting so the final move and up never
+// collide on the same millisecond; multi-finger lifts are staggered slightly.
+func (s sampler) sequence(size Point, wander bool, paths ...[]samplePoint) []Step {
 	count := len(paths[0])
 	fingers := make([][]Contact, len(paths))
 	for id, path := range paths {
 		fingers[id] = s.contacts(path, size, wander)
 	}
-	steps := make([]Step, 0, (len(paths)+1)*count+len(paths)-1)
+	steps := make([]Step, 0, (len(paths)+1)*count+2*len(paths))
 	for i := range count {
 		action := "down"
 		if i > 0 {
-			steps = append(steps, Step{Action: "sleep", MS: frameMS})
+			steps = append(steps, Step{Action: "sleep", MS: paths[0][i].waitMS})
 			action = "move"
 		}
 		for id, finger := range fingers {
 			steps = append(steps, Step{Action: action, ID: id, Contact: &finger[i]})
 		}
 	}
+	// Pre-lift dwell so the lift event lands on a distinct frame timestamp.
+	steps = append(steps, Step{Action: "sleep", MS: s.draw(9, 17)})
 	for id := range fingers {
+		if id > 0 {
+			steps = append(steps, Step{Action: "sleep", MS: s.draw(6, 20)})
+		}
 		steps = append(steps, Step{Action: "up", ID: id})
 	}
 	return steps
@@ -185,7 +195,7 @@ func (s sampler) sequence(size Point, wander bool, paths ...[]Point) []Step {
 
 // Contact axes use the measured raw ranges in docs/devices/DNY-NX9.md.
 // A long hold has less pressure noise and a single change in contact area.
-func (s sampler) contacts(path []Point, size Point, wander bool) []Contact {
+func (s sampler) contacts(path []samplePoint, size Point, wander bool) []Contact {
 	hold, down, up, rise := s.draw(480, 760), s.draw(140, 380), s.draw(120, 400), s.draw(50, 130)
 	major := s.draw(160, 250)
 	minor, shrink, facing := major-s.draw(0, 40), s.draw(24, 56), s.draw(-70, 70)
@@ -199,9 +209,20 @@ func (s sampler) contacts(path []Point, size Point, wander bool) []Contact {
 	}
 	contacts := make([]Contact, len(path))
 	last := len(path) - 1
-	for i, p := range path {
-		age := i * frameMS
-		c := Contact{Point: p.clamp(size), Major: major, Minor: minor, Orientation: facing + s.draw(-12, 12)}
+	age := 0
+	for i, sp := range path {
+		if i > 0 {
+			age += sp.waitMS
+		}
+		pt, subX, subY := splitRaw(sp.rx, sp.ry, size)
+		c := Contact{
+			Point:       pt,
+			SubX:        subX,
+			SubY:        subY,
+			Major:       major,
+			Minor:       minor,
+			Orientation: facing + s.draw(-12, 12),
+		}
 		switch {
 		case i == 0:
 			c.Pressure = down

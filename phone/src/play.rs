@@ -37,6 +37,8 @@ pub fn beats(steps: &[Step]) -> Vec<Beat> {
             Step::Down {
                 x,
                 y,
+                sub_x,
+                sub_y,
                 id,
                 pressure,
                 major,
@@ -47,6 +49,8 @@ pub fn beats(steps: &[Step]) -> Vec<Beat> {
                     id: *id,
                     x: *x,
                     y: *y,
+                    sub_x: *sub_x,
+                    sub_y: *sub_y,
                     down: true,
                     pressure: *pressure,
                     major: *major,
@@ -57,6 +61,8 @@ pub fn beats(steps: &[Step]) -> Vec<Beat> {
             Step::Move {
                 x,
                 y,
+                sub_x,
+                sub_y,
                 id,
                 pressure,
                 major,
@@ -67,6 +73,8 @@ pub fn beats(steps: &[Step]) -> Vec<Beat> {
                     id: *id,
                     x: *x,
                     y: *y,
+                    sub_x: *sub_x,
+                    sub_y: *sub_y,
                     down: false,
                     pressure: *pressure,
                     major: *major,
@@ -101,6 +109,8 @@ struct Finger {
     id: i32,
     x: i32,
     y: i32,
+    sub_x: i32,
+    sub_y: i32,
     pressure: i32,
     major: i32,
     minor: i32,
@@ -164,6 +174,8 @@ fn play_on(steps: &[Step], out: &mut impl WriteFrame) -> Result<(), PlayError> {
                                 id: finger.id,
                                 x: finger.x,
                                 y: finger.y,
+                                sub_x: finger.sub_x,
+                                sub_y: finger.sub_y,
                                 down: false,
                                 pressure: finger.pressure,
                                 major: finger.major,
@@ -192,8 +204,13 @@ fn validate(steps: &[Step]) -> Result<(), PlayError> {
     let mut sleep_ms = 0u64;
     for step in steps {
         match *step {
-            Step::Down { x, y, .. } | Step::Move { x, y, .. } => {
-                position(x, y).map_err(PlayError::Axis)?;
+            Step::Down {
+                x, y, sub_x, sub_y, ..
+            }
+            | Step::Move {
+                x, y, sub_x, sub_y, ..
+            } => {
+                position(x, y, sub_x, sub_y).map_err(PlayError::Axis)?;
             }
             Step::Sleep { ms } => {
                 sleep_ms = sleep_ms.saturating_add(ms);
@@ -211,6 +228,8 @@ fn remember(fingers: &mut Vec<Finger>, contact: &Contact) {
     if let Some(found) = fingers.iter_mut().find(|finger| finger.id == contact.id) {
         found.x = contact.x;
         found.y = contact.y;
+        found.sub_x = contact.sub_x;
+        found.sub_y = contact.sub_y;
         found.pressure = contact.pressure;
         found.major = contact.major;
         found.minor = contact.minor;
@@ -222,6 +241,8 @@ fn remember(fingers: &mut Vec<Finger>, contact: &Contact) {
             id: contact.id,
             x: contact.x,
             y: contact.y,
+            sub_x: contact.sub_x,
+            sub_y: contact.sub_y,
             pressure: contact.pressure,
             major: contact.major,
             minor: contact.minor,
@@ -361,6 +382,8 @@ mod tests {
             Step::Down {
                 x: contact.x,
                 y: contact.y,
+                sub_x: contact.sub_x,
+                sub_y: contact.sub_y,
                 id: contact.id,
                 pressure: contact.pressure,
                 major: contact.major,
@@ -371,6 +394,8 @@ mod tests {
             Step::Move {
                 x: contact.x,
                 y: contact.y,
+                sub_x: contact.sub_x,
+                sub_y: contact.sub_y,
                 id: contact.id,
                 pressure: contact.pressure,
                 major: contact.major,
@@ -385,6 +410,8 @@ mod tests {
             id,
             x,
             y: 1600,
+            sub_x: 0,
+            sub_y: 0,
             down,
             pressure,
             major: 171,

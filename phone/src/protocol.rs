@@ -15,6 +15,10 @@ pub enum Step {
     Down {
         x: i32,
         y: i32,
+        #[serde(default)]
+        sub_x: i32,
+        #[serde(default)]
+        sub_y: i32,
         id: i32,
         pressure: i32,
         major: i32,
@@ -24,6 +28,10 @@ pub enum Step {
     Move {
         x: i32,
         y: i32,
+        #[serde(default)]
+        sub_x: i32,
+        #[serde(default)]
+        sub_y: i32,
         id: i32,
         pressure: i32,
         major: i32,
@@ -63,7 +71,7 @@ mod tests {
             "sequence": [
                 {"action": "down", "x": 632, "y": 1500, "id": 0, "pressure": 248, "major": 171, "minor": 154, "orientation": -22},
                 {"action": "sleep", "ms": 17},
-                {"action": "move", "x": 632, "y": 1500, "id": 0, "pressure": 410, "major": 190, "minor": 168, "orientation": -18},
+                {"action": "move", "x": 632, "y": 1500, "sub_x": 3, "sub_y": 5, "id": 0, "pressure": 410, "major": 190, "minor": 168, "orientation": -18},
                 {"action": "up", "id": 0}
             ]
         }"#;
@@ -75,6 +83,8 @@ mod tests {
                 Step::Down {
                     x: 632,
                     y: 1500,
+                    sub_x: 0,
+                    sub_y: 0,
                     id: 0,
                     pressure: 248,
                     major: 171,
@@ -85,6 +95,8 @@ mod tests {
                 Step::Move {
                     x: 632,
                     y: 1500,
+                    sub_x: 3,
+                    sub_y: 5,
                     id: 0,
                     pressure: 410,
                     major: 190,

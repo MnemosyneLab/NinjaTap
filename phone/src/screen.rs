@@ -2,7 +2,7 @@
 
 use std::process::Command;
 
-use crate::device::{HEIGHT, WIDTH};
+use crate::device::{AXIS_X_MAX, AXIS_Y_MAX, HEIGHT, SCALE, WIDTH};
 use crate::protocol::Status;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -47,6 +47,25 @@ impl Rotation {
             Self::QuarterTurn => (WIDTH - 1 - y, x),
             Self::HalfTurn => (WIDTH - 1 - x, HEIGHT - 1 - y),
             Self::ThreeQuarterTurn => (y, HEIGHT - 1 - x),
+        })
+    }
+
+    pub fn native_raw(self, x: i32, y: i32, sub_x: i32, sub_y: i32) -> Option<(i32, i32)> {
+        let (width, height) = self.size();
+        if !(0..width).contains(&x)
+            || !(0..height).contains(&y)
+            || !(0..SCALE).contains(&sub_x)
+            || !(0..SCALE).contains(&sub_y)
+        {
+            return None;
+        }
+        let rx = x * SCALE + sub_x;
+        let ry = y * SCALE + sub_y;
+        Some(match self {
+            Self::Upright => (rx, ry),
+            Self::QuarterTurn => (AXIS_X_MAX - ry, rx),
+            Self::HalfTurn => (AXIS_X_MAX - rx, AXIS_Y_MAX - ry),
+            Self::ThreeQuarterTurn => (ry, AXIS_Y_MAX - rx),
         })
     }
 }
@@ -158,6 +177,19 @@ mod tests {
             assert_eq!(rotation.native_point(0, 0), Some(n0));
             assert_eq!(rotation.native_point(w - 1, h - 1), Some(n1));
             assert_eq!(rotation.native_point(w, h - 1), None);
+            assert_eq!(rotation.native_raw(0, 0, -1, 0), None);
+            assert_eq!(rotation.native_raw(0, 0, SCALE, 0), None);
+            let (r0, r1) = (
+                rotation.native_raw(0, 0, 0, 0).unwrap(),
+                rotation.native_raw(w - 1, h - 1, SCALE - 1, SCALE - 1).unwrap(),
+            );
+            assert!((0..=AXIS_X_MAX).contains(&r0.0) && (0..=AXIS_Y_MAX).contains(&r0.1));
+            assert!((0..=AXIS_X_MAX).contains(&r1.0) && (0..=AXIS_Y_MAX).contains(&r1.1));
         }
+        assert_eq!(Rotation::Upright.native_raw(10, 20, 3, 5), Some((83, 165)));
+        assert_eq!(
+            Rotation::QuarterTurn.native_raw(10, 20, 3, 5),
+            Some((AXIS_X_MAX - 165, 83))
+        );
     }
 }

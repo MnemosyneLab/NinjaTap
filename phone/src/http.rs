@@ -373,11 +373,27 @@ fn screen_geometry() -> HttpResponse {
 
 fn touch_sequence(steps: &mut [Step], rotation: Rotation) -> bool {
     for step in steps {
-        if let Step::Down { x, y, .. } | Step::Move { x, y, .. } = step {
-            let Some((native_x, native_y)) = rotation.native_point(*x, *y) else {
+        if let Step::Down {
+            x,
+            y,
+            sub_x,
+            sub_y,
+            ..
+        }
+        | Step::Move {
+            x,
+            y,
+            sub_x,
+            sub_y,
+            ..
+        } = step
+        {
+            let Some((raw_x, raw_y)) = rotation.native_raw(*x, *y, *sub_x, *sub_y) else {
                 return false;
             };
-            (*x, *y) = (native_x, native_y);
+            let scale = crate::device::SCALE;
+            (*x, *sub_x) = (raw_x / scale, raw_x % scale);
+            (*y, *sub_y) = (raw_y / scale, raw_y % scale);
         }
     }
     true
