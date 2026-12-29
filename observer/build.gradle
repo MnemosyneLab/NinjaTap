@@ -1,0 +1,27 @@
+plugins {
+    id "com.android.application" version "8.13.0"
+}
+
+android {
+    namespace "com.ninjatap.observer"
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "com.ninjatap.observer"
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName "0.1"
+        testInstrumentationRunner "com.ninjatap.observer.ProbeTest"
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    compileOnly "androidx.annotation:annotation:1.3.0"
+    testImplementation "junit:junit:4.13.2"
+}

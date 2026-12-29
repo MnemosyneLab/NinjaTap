@@ -1,0 +1,6 @@
+<resources>
+    <style name="Observer" parent="ObserverBase">
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:navigationBarColor">#F3F6F7</item>
+    </style>
+</resources>
