@@ -88,8 +88,9 @@ type Result struct {
 	PNG     []byte               `json:"-"`
 	Preview *vision.Preview      `json:"preview,omitempty"`
 	*Display
-	ScreenOn *bool            `json:"screen_on,omitempty"`
-	Path     string           `json:"path,omitempty"`
+	ScreenOn     *bool            `json:"screen_on,omitempty"`
+	ScreenBridge *bool            `json:"screen_bridge,omitempty"`
+	Path         string           `json:"path,omitempty"`
 	Elements []vision.Element `json:"elements,omitempty"`
 	Warning  string           `json:"warning,omitempty"`
 	Bytes    *int64           `json:"bytes,omitempty"`
@@ -99,16 +100,40 @@ func (s *Session) Call(ctx context.Context, r Request) (Result, error) {
 	var err error
 	switch r.Name {
 	case "status":
-		rotation, err := s.phone.Status(ctx)
-		if errors.Is(err, phone.ErrScreenOff) {
-			return Result{Text: "ok screen_off", ScreenOn: new(bool)}, nil
+		type statusDetailer interface {
+			StatusDetail(context.Context) (phone.StatusDetail, error)
 		}
-		if err != nil {
-			return Result{}, err
+		var detail phone.StatusDetail
+		if d, ok := s.phone.(statusDetailer); ok {
+			detail, err = d.StatusDetail(ctx)
+			if err != nil {
+				return Result{}, err
+			}
+		} else {
+			rotation, err := s.phone.Status(ctx)
+			if errors.Is(err, phone.ErrScreenOff) {
+				detail = phone.StatusDetail{ScreenOn: false}
+			} else if err != nil {
+				return Result{}, err
+			} else {
+				detail = phone.StatusDetail{Rotation: rotation, ScreenOn: true}
+			}
 		}
-		d := display(rotation)
+		suffix := ""
+		if detail.ScreenBridge != nil && !*detail.ScreenBridge {
+			suffix = " screen_bridge=unavailable"
+		}
+		if !detail.ScreenOn {
+			return Result{Text: "ok screen_off" + suffix, ScreenOn: new(bool), ScreenBridge: detail.ScreenBridge}, nil
+		}
+		d := display(detail.Rotation)
 		on := true
-		return Result{Display: d, ScreenOn: &on, Text: fmt.Sprintf("ok %dx%d rotation=%d", d.Width, d.Height, d.Rotation)}, nil
+		return Result{
+			Display:      d,
+			ScreenOn:     &on,
+			ScreenBridge: detail.ScreenBridge,
+			Text:         fmt.Sprintf("ok %dx%d rotation=%d%s", d.Width, d.Height, d.Rotation, suffix),
+		}, nil
 	case "screenshot":
 		return s.screenshot(ctx, r)
 	case "lock", "unlock":
@@ -138,8 +163,16 @@ func (s *Session) play(ctx context.Context, r Request) error {
 	var rotation int
 	if r.Rotation != nil {
 		rotation = *r.Rotation
-	} else if frame := s.frame.Load(); frame != nil {
-		rotation = frame.Rotation
+	} else if len(r.Gesture.Points) > 0 {
+		if frame := s.frame.Load(); frame != nil {
+			rotation = frame.Rotation
+		} else {
+			var err error
+			rotation, err = s.phone.Display(ctx)
+			if err != nil {
+				return err
+			}
+		}
 	} else {
 		var err error
 		rotation, err = s.phone.Display(ctx)

@@ -48,6 +48,15 @@ var commands = []command{
 	{"mcp", "Serve the tools and ninjatap://guide over stdio."},
 }
 
+func isGesture(name string) bool {
+	switch name {
+	case "tap", "tap_exact", "taps", "long_press", "hold_drag", "drag", "slow_drag", "flick", "pinch", "home", "back":
+		return true
+	default:
+		return false
+	}
+}
+
 func lookup(name string) (command, bool) {
 	for _, c := range commands {
 		if c.name() == name {
@@ -90,9 +99,9 @@ func helpAction(w io.Writer, name string) {
 		fmt.Fprintln(w, "For vertical drag, slow_drag or flick: --scroll [--new-only] to measure overlap.")
 	}
 	fmt.Fprintln(w, `After gestures, home or back, append --wait changed|stable [--timeout MS]
-  [--expect-text TEXT] [--screenshot FILE.png] [--region X,Y,W,H] [--width W]
-  [--ocr | --ocr-only]. Default with output options: stable, 3000 ms.
-  Without a path return PNG on stdout (base64 png in JSON). Timeout: exit 3.`)
+  [--expect-text TEXT] [--screenshot FILE.png | --no-save] [--region X,Y,W,H]
+  [--width W] [--ocr | --ocr-only]. Default with output options: stable, 3000 ms.
+  Use --no-save to emit PNG on stdout (base64 png in JSON). Timeout: exit 3.`)
 }
 
 func wantsHelp(args []string) bool {
@@ -352,6 +361,9 @@ func parseImage(r session.Request, args []string, literal bool) (session.Request
 	if r.NoSave || r.OCROnly || (action && path == "") {
 		if path != "" || r.OCROnly && (r.NoSave || r.Width != 0) {
 			return r, errors.New("conflicting screenshot outputs")
+		}
+		if action && r.Width != 0 && !r.NoSave {
+			return r, errors.New("--width requires --screenshot or --no-save")
 		}
 		return r, nil
 	}

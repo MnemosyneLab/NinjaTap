@@ -44,6 +44,7 @@ public final class ServerService extends Service {
     private static final int NOTIFICATION_ID = 1;
 
     private static final List<Listener> LISTENERS = new CopyOnWriteArrayList<>();
+    private static final PlayerLifecycle LIFECYCLE = new PlayerLifecycle();
     private static volatile State current = State.stopped();
 
     private final AtomicInteger generation = new AtomicInteger();
@@ -77,6 +78,23 @@ public final class ServerService extends Service {
         context.startService(intent);
     }
 
+    static void stopOrphanedPlayer() {
+        LIFECYCLE.cleanupIfIdle(
+                () -> {
+                    State state = current;
+                    return state.running() || state.starting();
+                },
+                ServerService::killPlayerProcess);
+    }
+
+    private static void killPlayerProcess() {
+        try {
+            runSu("kill $(pidof ninjatap) >/dev/null 2>&1; rm -f /data/local/tmp/ninjatap.pid; exit 0");
+        } catch (Exception ignored) {
+            // Root may not be granted yet.
+        }
+    }
+
     @Override
     public IBinder onBind(Intent intent) {
         return null;
@@ -108,11 +126,6 @@ public final class ServerService extends Service {
 
     private void launch(int ticket, String bind, int port, String token, String reachable) {
         try (ScreenControlBridge screen = new ScreenControlBridge(this, () -> ticket == generation.get())) {
-            runSu("kill $(pidof ninjatap) >/dev/null 2>&1; rm -f /data/local/tmp/ninjatap.pid; exit 0");
-            installBinary();
-            if (ticket != generation.get()) {
-                return;
-            }
             File identity = new File(getNoBackupFilesDir(), "ninjatap-identity.pem");
             String command = "echo $$ >/data/local/tmp/ninjatap.pid; "
                     + "export NINJATAP_BIND=" + quote(bind + ":" + port) + "; "
@@ -120,10 +133,21 @@ public final class ServerService extends Service {
                     + "export NINJATAP_TLS_IDENTITY=" + quote(identity.getAbsolutePath()) + "; "
                     + "export NINJATAP_SCREEN_SOCKET=" + quote(screen.name) + "; "
                     + "exec /data/local/tmp/ninjatap";
-            Process process = new ProcessBuilder("/system/bin/su", "-c", command).start();
+            Process process = LIFECYCLE.runSerializedStart(() -> ticket == generation.get(), () -> {
+                killPlayerProcess();
+                installBinary();
+                if (ticket != generation.get()) {
+                    return null;
+                }
+                Process started = new ProcessBuilder("/system/bin/su", "-c", command).start();
+                server = started;
+                return started;
+            });
+            if (process == null) {
+                return;
+            }
             StringBuilder log = new StringBuilder();
             pump(process.getErrorStream(), log);
-            server = process;
             String fingerprint = awaitFingerprint(process, log, ticket);
             if (ticket != generation.get()) {
                 process.destroy();

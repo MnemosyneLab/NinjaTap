@@ -93,7 +93,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	if err != nil {
 		return fail(2, fmt.Errorf("%w\nUsage: ninjatap [options] %s", err, spec.usage))
 	}
-	if rotation != nil && len(req.Gesture.Points) == 0 {
+	if rotation != nil && !isGesture(req.Name) {
 		return fail(2, errors.New("--rotation requires a gesture"))
 	}
 	if (req.TargetRegion != nil || req.TargetText != "") && req.Reference == nil {
@@ -106,6 +106,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	if view != nil {
 		if rotation == nil {
 			return fail(2, errors.New("--view requires --rotation from the same screenshot"))
+		}
+		if len(req.Gesture.Points) == 0 {
+			return fail(2, errors.New("--view requires a gesture with coordinates"))
 		}
 		if err := mapPreview(&req.Gesture, *view, *rotation); err != nil {
 			return fail(2, err)
@@ -138,6 +141,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	result, err := s.Call(ctx, req)
 	if err != nil {
 		return fail(1, err)
+	}
+	if !req.NoSave && req.Path == "" {
+		result.PNG = nil
 	}
 	if err := writeResult(out, req.Name, result, *asJSON); err != nil {
 		return fail(1, err)

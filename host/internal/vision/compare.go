@@ -9,44 +9,67 @@ import (
 // Changed reports a visible local change, even when area is the entire screen.
 // Invalid comparisons count as changes so they can never establish stability.
 func Changed(before, after image.Image, area image.Rectangle) bool {
-	return changedTiles(before, after, area, 1)
+	n, _ := ChangedTileCount(before, after, area, 1)
+	return n >= 1
 }
 
 // PageChanged checks for a change of page behind a target by requiring
 // visible changes across at least one eighth of the tiles.
 func PageChanged(before, after image.Image, area image.Rectangle) bool {
+	if !comparableFrames(before, after, area) {
+		return true
+	}
 	columns := (area.Dx() + tileSize - 1) / tileSize
 	rows := (area.Dy() + tileSize - 1) / tileSize
-	return changedTiles(before, after, area, (columns*rows+7)/8)
+	need := (columns*rows + 7) / 8
+	n, _ := ChangedTileCount(before, after, area, need)
+	return n >= need
 }
 
 const tileSize = 32
+
+// TileCount returns the number of 32x32 tiles covering area.
+func TileCount(area image.Rectangle) int {
+	if area.Empty() {
+		return 0
+	}
+	columns := (area.Dx() + tileSize - 1) / tileSize
+	rows := (area.Dy() + tileSize - 1) / tileSize
+	return columns * rows
+}
 
 func comparableFrames(before, after image.Image, area image.Rectangle) bool {
 	return before != nil && after != nil && !area.Empty() &&
 		before.Bounds() == after.Bounds() && area.In(before.Bounds())
 }
 
-func changedTiles(before, after image.Image, area image.Rectangle, need int) bool {
+// ChangedTileCount counts 32x32 tiles in area with visible differences,
+// stopping once limit is reached (when limit > 0), and returns both the
+// changed count and total tiles in area. Invalid comparisons report (1, 1)
+// so they never establish stability.
+func ChangedTileCount(before, after image.Image, area image.Rectangle, limit int) (changed, total int) {
 	if !comparableFrames(before, after, area) {
-		return true
+		return 1, 1
 	}
+	columns := (area.Dx() + tileSize - 1) / tileSize
+	rows := (area.Dy() + tileSize - 1) / tileSize
+	total = columns * rows
 	a, b := pixels(before), pixels(after)
 	// Ignore scattered outliers. An 8x8 change is large enough to notice
 	// even if split across four tiles. Lower the bar for tiny regions.
-	limit := min(12, (area.Dx()*area.Dy()+31)/32)
+	pxLimit := min(12, (area.Dx()*area.Dy()+31)/32)
 	for y := area.Min.Y; y < area.Max.Y; y += tileSize {
 		for x := area.Min.X; x < area.Max.X; x += tileSize {
 			tile := image.Rect(x, y, x+tileSize, y+tileSize).Intersect(area)
-			if differs(a, b, tile, limit) {
-				need--
-				if need <= 0 {
-					return true
+			if differs(a, b, tile, pxLimit) {
+				changed++
+				if limit > 0 && changed >= limit {
+					return changed, total
 				}
 			}
 		}
 	}
-	return false
+	return changed, total
 }
 
 // SameTarget checks the whole selected region for even small label changes.

@@ -39,6 +39,41 @@ fn run(args: &[&str], timeout: Duration) -> std::result::Result<Vec<u8>, String>
     crate::deadline::run_stdout_command_with_timeout("/system/bin/cmd", &args, &[], timeout, 4096)
 }
 
+/// Returns whether the configured abstract ScreenControlBridge socket is
+/// currently listening in `/proc/net/unix`, without connecting or waking Java.
+/// Returns `None` if no socket is configured or `/proc/net/unix` is unreadable.
+#[cfg(target_os = "android")]
+pub(crate) fn is_available() -> Option<bool> {
+    let name = std::env::var("NINJATAP_SCREEN_SOCKET").ok()?;
+    if name.is_empty() {
+        return None;
+    }
+    let table = std::fs::read_to_string("/proc/net/unix").ok()?;
+    Some(socket_listening(&table, &name))
+}
+
+#[cfg(any(target_os = "android", test))]
+fn socket_listening(proc_net_unix: &str, socket_name: &str) -> bool {
+    let mut target = String::with_capacity(socket_name.len() + 1);
+    target.push('@');
+    target.push_str(socket_name);
+    proc_net_unix.lines().skip(1).any(|line| {
+        let mut fields = line.split_whitespace();
+        let Some(_num) = fields.next() else { return false };
+        let Some(_refcount) = fields.next() else { return false };
+        let Some(_protocol) = fields.next() else { return false };
+        let Some(flags) = fields.next() else { return false };
+        let Some(_sock_type) = fields.next() else { return false };
+        let Some(_state) = fields.next() else { return false };
+        let Some(_inode) = fields.next() else { return false };
+        let Some(path) = fields.next() else { return false };
+        let listening = u32::from_str_radix(flags, 16)
+            .map(|bits| bits & 0x0001_0000 != 0)
+            .unwrap_or(false);
+        listening && path == target
+    })
+}
+
 #[cfg(target_os = "android")]
 pub(crate) fn control(command: u8, cancelled: impl Fn() -> bool) -> Result<String> {
     use rustix::net::{
@@ -435,5 +470,19 @@ mod tests {
         ));
         assert!(!acknowledged(b"Broadcast completed: result=10\n"));
         assert!(!acknowledged(b"Broadcast completed: result=0\n"));
+    }
+
+    #[test]
+    fn detects_listening_abstract_bridge_socket_in_proc_net_unix() {
+        let table = "\
+Num       RefCount Protocol Flags    Type St Inode Path
+0000000000000000: 00000002 00000000 00010000 0001 01 12345 @ninjatap-screen-abc
+0000000000000001: 00000003 00000000 00000000 0001 03 12346 @ninjatap-screen-connected-only
+0000000000000002: 00000002 00000000 00010000 0001 01 12347 /dev/socket/other
+";
+        assert!(socket_listening(table, "ninjatap-screen-abc"));
+        assert!(!socket_listening(table, "ninjatap-screen-connected-only"));
+        assert!(!socket_listening(table, "ninjatap-screen-missing"));
+        assert!(!socket_listening("", "ninjatap-screen-abc"));
     }
 }

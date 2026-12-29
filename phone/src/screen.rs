@@ -74,11 +74,16 @@ impl Rotation {
 mod bridge;
 
 #[cfg(target_os = "android")]
-pub(crate) use bridge::control;
+pub(crate) use bridge::{control, is_available as bridge_available};
 
 #[cfg(not(target_os = "android"))]
 pub(crate) fn control(_: u8, _: impl Fn() -> bool) -> Result<String, &'static str> {
     Err("screen_control_unavailable")
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn bridge_available() -> Option<bool> {
+    None
 }
 
 pub fn ensure_ready() -> Result<Rotation, ScreenError> {

@@ -136,6 +136,73 @@ func TestWaitRejectsInvalidOptionsAndStopsOnRotation(t *testing.T) {
 	}
 }
 
+func TestWaitStableIgnoresTinyAmbientAnimation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		base := waitFrame(t, image.Rectangle{})
+		pageA := waitFrame(t, image.Rect(100, 300, 1100, 2200))
+		// Page settled, but a tiny 32x32 cursor/emoji badge toggles every frame.
+		imgB := image.NewGray(image.Rect(0, 0, gesture.Width, gesture.Height))
+		draw.Draw(imgB, image.Rect(100, 300, 1100, 2200), image.White, image.Point{}, draw.Src)
+		draw.Draw(imgB, image.Rect(40, 40, 72, 72), image.White, image.Point{}, draw.Src)
+		var buf bytes.Buffer
+		if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&buf, imgB); err != nil {
+			t.Fatal(err)
+		}
+		pageB := buf.Bytes()
+
+		// Alternate pageA / pageB indefinitely after the page transition.
+		frames := [][]byte{base}
+		for i := range 20 {
+			if i%2 == 0 {
+				frames = append(frames, pageA)
+			} else {
+				frames = append(frames, pageB)
+			}
+		}
+		p := &waitPhone{frames: frames}
+		got, err := New(p).Call(t.Context(), Request{Name: "home", Wait: "stable", TimeoutMS: 2000})
+		a := got.After
+		if err != nil || a == nil || a.State != "ready" || !a.Changed || !a.Stable || p.injections != 1 {
+			t.Fatalf("expected ambient stability, got after=%+v err=%v", a, err)
+		}
+	})
+}
+
+func TestWaitStableDoesNotSettleDuringLargeMotion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		base := waitFrame(t, image.Rectangle{})
+		frames := [][]byte{base}
+		for i := range 20 {
+			y := 200 + (i%5)*300
+			frames = append(frames, waitFrame(t, image.Rect(100, y, 1100, y+260)))
+		}
+		p := &waitPhone{frames: frames}
+		got, err := New(p).Call(t.Context(), Request{Name: "home", Wait: "stable", TimeoutMS: 700})
+		a := got.After
+		if err != nil || a == nil || a.State != "timeout" || a.Stable {
+			t.Fatalf("large motion should time out, got after=%+v err=%v", a, err)
+		}
+	})
+}
+
+func TestWaitHomeBackValidatesAndPropagatesRotation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		base := waitFrame(t, image.Rectangle{})
+		next := waitFrame(t, image.Rect(0, 0, 200, 200))
+		p := &waitPhone{frames: [][]byte{base, next, next, next}}
+		s := New(p)
+		wrong := 2
+		if _, err := s.Call(t.Context(), Request{Name: "home", Rotation: &wrong, Wait: "changed"}); err == nil || !strings.Contains(err.Error(), "rotation_changed") || p.injections != 0 {
+			t.Fatalf("expected rotation_changed before inject, err=%v injections=%d", err, p.injections)
+		}
+		p.captures = 0
+		right := 0
+		if got, err := s.Call(t.Context(), Request{Name: "back", Rotation: &right, Wait: "changed"}); err != nil || got.After == nil || got.After.State != "ready" || p.injections != 1 {
+			t.Fatalf("expected back with matching rotation to succeed, after=%+v err=%v", got.After, err)
+		}
+	})
+}
+
 func TestWaitExcludesOtherActionsAndReleasesOnCancel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		started := make(chan struct{})

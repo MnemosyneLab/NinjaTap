@@ -106,12 +106,20 @@ func (c idleConn) Write(p []byte) (int, error) {
 }
 
 type result struct {
-	Status   string `json:"status"`
-	Detail   string `json:"detail"`
-	Rotation *int   `json:"rotation"`
-	Width    *int   `json:"width"`
-	Height   *int   `json:"height"`
-	Text     string `json:"text"`
+	Status       string `json:"status"`
+	Detail       string `json:"detail"`
+	Rotation     *int   `json:"rotation"`
+	Width        *int   `json:"width"`
+	Height       *int   `json:"height"`
+	ScreenBridge *bool  `json:"screen_bridge"`
+	Text         string `json:"text"`
+}
+
+// StatusDetail describes the /screen health check, including optional screen bridge reachability.
+type StatusDetail struct {
+	Rotation     int
+	ScreenOn     bool
+	ScreenBridge *bool
 }
 
 // ErrScreenOff signals a paired player with no active coordinate frame.
@@ -227,18 +235,34 @@ func (c *Client) Display(ctx context.Context) (int, error) {
 
 // Status requires a real /screen response for connectivity diagnostics.
 func (c *Client) Status(ctx context.Context) (int, error) {
-	r, err := c.request(ctx, 10*time.Second, "GET", "/screen", nil)
+	detail, err := c.StatusDetail(ctx)
 	if err != nil {
 		return 0, err
 	}
+	if !detail.ScreenOn {
+		return 0, ErrScreenOff
+	}
+	return detail.Rotation, nil
+}
+
+// StatusDetail queries /screen and preserves optional diagnostics such as
+// screen_bridge availability even when the display is off.
+func (c *Client) StatusDetail(ctx context.Context) (StatusDetail, error) {
+	r, err := c.request(ctx, 10*time.Second, "GET", "/screen", nil)
+	if errors.Is(err, ErrScreenOff) {
+		return StatusDetail{ScreenOn: false, ScreenBridge: r.ScreenBridge}, nil
+	}
+	if err != nil {
+		return StatusDetail{}, err
+	}
 	if r.Rotation == nil || *r.Rotation < 0 || *r.Rotation > 3 {
-		return 0, errors.New("invalid display rotation")
+		return StatusDetail{}, errors.New("invalid display rotation")
 	}
 	width, height := gesture.Size(*r.Rotation)
 	if (r.Width != nil || r.Height != nil) && (r.Width == nil || r.Height == nil || *r.Width != width || *r.Height != height) {
-		return 0, fmt.Errorf("invalid display size for rotation %d (expected %dx%d)", *r.Rotation, width, height)
+		return StatusDetail{}, fmt.Errorf("invalid display size for rotation %d (expected %dx%d)", *r.Rotation, width, height)
 	}
-	return *r.Rotation, nil
+	return StatusDetail{Rotation: *r.Rotation, ScreenOn: true, ScreenBridge: r.ScreenBridge}, nil
 }
 
 func (c *Client) Capture(ctx context.Context) ([]byte, int, error) {
