@@ -21,7 +21,7 @@ description: 用 NinjaTap Go CLI 通过局域网连接和操作已配对的 HONO
 - 普通控件用 `tap`，每个轴最多偏移 4 原图像素。很小的目标或用户指定精确坐标时用 `tap_exact`。用 `back` 和 `home` 导航。布局固定时才用 `taps`，最多 32 点。翻页用 `flick`，细滚用 `slow_drag`，移动到确定位置用 `drag`。长按菜单用 `long_press`，选区用 `hold_drag`，起点离左右边缘至少 140 原图像素。双指缩放用 `pinch`。
 - 点击易变目标时，用上一次原尺寸全帧和当时的方向，例如 `ninjatap --rotation 0 tap 410 980 --guard "$dir/frame.png" --wait stable --screenshot "$dir/after.png"`。收到 `stale_frame` 时点击已阻止，重新截图定位。
 - 阅读长列表时可在纵向 `drag`、`slow_drag` 或 `flick` 后加 `--scroll --new-only --screenshot "$dir/next.png"`。保留相邻页面的重叠部分以便估算位移。`uncertain` 时查看完整区域，`unchanged` 不能单独证明已经到底。用 `--region X,Y,W,H` 限制正文范围，`--ocr-only` 只返回完全落在区域内的文字框。坐标仍按原图计算。
-- 短文本优先用输入法（约 6 个常用字或 15 键，按用户指定方式调整）。已配置日月 v3.13.0 原包、Fcitx5 Rime (日) 中文原始排序时，确认普通输入框聚焦、竖屏深色小写键盘无待选字，用最新原尺寸全帧执行 `ninjatap --rotation 0 type_riyue "$dir/frame.png" "$dir/after.png" '好的，收到。'`。需要时用 `plan_riyue` 预检。核对末帧文字和候选栏，超时或部分输入先观察，避免重放。配置见 `ninjatap guide`。
+- 短文本优先用输入法（日月单批最多 32 键，按用户指定方式调整）。已配置日月 v3.13.0 原包、Fcitx5 Rime (日) 中文原始排序时，确认普通输入框聚焦、竖屏深色小写键盘无待选字，用最新原尺寸全帧执行 `ninjatap --rotation 0 type_riyue "$dir/frame.png" "$dir/after.png" '好的，收到。'`。需要时用 `plan_riyue` 预检。核对末帧文字和候选栏，超时或部分输入先观察，避免重放。配置见 `ninjatap guide`。
 - 长文本、英文数字混排或没有可靠首选时，优先 `write_clipboard --stdin`，会替换剪贴板。长按输入框、选择粘贴并核对。需保留剪贴板时可用当前键盘手选候选。遵守应用限制。按需用 `read_clipboard` 读取，退出码 0 且无输出表示空文本。
 - 下载用 `pull 手机路径 本地路径`，上传用 `push 本地路径 手机路径`。先在手机上确认实际文件名，使用 `/sdcard/` 下的路径。目标父目录须存在，目标文件须未占用。
 

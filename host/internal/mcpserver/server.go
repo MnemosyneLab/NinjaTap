@@ -18,7 +18,7 @@ const instructions = `Control one paired HONOR DNY-NX9. Start with status to che
 Inspect the PNG directly by default. Enable ocr=true only when text coordinates are useful.
 Coordinates are pixels in the latest full frame, measured from the top left. For taps pass guard_frame from an uncropped screenshot to check the target before input. Stop and inspect a new frame on stale_frame.
 Use wait="stable" on gestures, back or home to return a changed and settled PNG, or wait="changed" for the first change. Optionally add expect_text and timeout_ms. A timeout returns the last observation if available. Never automatically repeat input. On rotation_changed or a timeout, take a new screenshot before proceeding. A timed-out action may already have happened.
-Prefer type_riyue for short Chinese text (about 15 keys) on the configured keyboard. For long or mixed text prefer write_clipboard and paste. Verify the result before continuing.
+Prefer type_riyue for short Chinese text (one batch, up to 32 keys) on the configured keyboard. For long or mixed text prefer write_clipboard and paste. Verify the result before continuing.
 Use lock and unlock only when requested. Leave verification, permissions and terms to the user.
 Read the operating guide at ` + guideURI + "."
 
