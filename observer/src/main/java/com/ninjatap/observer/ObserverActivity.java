@@ -24,10 +24,11 @@ public final class ObserverActivity extends Activity {
     Journal log;
     Signals signals;
     SensorMonitor sensors;
-    volatile EnvironmentProbe.Report envReport;
+    EnvironmentProbe.Report envReport;
     private ProbePad pad;
     Scenes scenes;
     private int probeGeneration;
+    private boolean started;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -115,6 +116,7 @@ public final class ObserverActivity extends Activity {
 
     @Override protected void onStart() {
         super.onStart();
+        started = true;
         log = new Journal(this);
         signals = new Signals(this, log, this::render);
         pad.newSeries(0);
@@ -123,7 +125,9 @@ public final class ObserverActivity extends Activity {
         signals.start();
         log.add("policies", "secure", checked(R.id.secure), "overlay", checked(R.id.overlay),
                 "accessSensitive", checked(R.id.accessSensitive), "contentSensitive", checked(R.id.contentSensitive));
-        getWindow().getDecorView().post(() -> refreshEnvironmentProbe("start"));
+        getWindow().getDecorView().post(() -> {
+            if (started) refreshEnvironmentProbe("start");
+        });
     }
 
     void refreshEnvironmentProbe(String reason) {
@@ -136,12 +140,12 @@ public final class ObserverActivity extends Activity {
         render();
         PROBE_EXEC.execute(() -> {
             KeyAttestation.Result att = KeyAttestation.probe();
-            quick.attestation = att;
-            EnvironmentProbe.evaluateFindings(quick);
-            if (gen != probeGeneration) return;
-            envReport = quick;
-            logEnvironmentReport(activeLog, reason, quick);
             runOnUiThread(() -> {
+                if (!started || gen != probeGeneration || activeLog != log) return;
+                quick.attestation = att;
+                EnvironmentProbe.evaluateFindings(quick);
+                envReport = quick;
+                logEnvironmentReport(activeLog, reason, quick);
                 render();
                 scenes.refreshProbesIfVisible();
             });
@@ -247,6 +251,7 @@ public final class ObserverActivity extends Activity {
     }
 
     @Override protected void onStop() {
+        started = false;
         probeGeneration++;
         sensors.stop();
         signals.stop(pad.mark);

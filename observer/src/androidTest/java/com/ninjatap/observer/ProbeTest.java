@@ -86,23 +86,34 @@ public final class ProbeTest extends Instrumentation {
             settle();
             // Refresh environment probe while UiAutomation is active so cross-checks capture it.
             runOnMainSync(() -> activity.refreshEnvironmentProbe("probeTest"));
+            boolean[] ready = new boolean[1];
             for (int i = 0; i < 20; i++) {
-                EnvironmentProbe.Report r = activity.envReport;
-                if (r != null && !"pending".equals(r.attestation.status)) break;
+                runOnMainSync(() -> {
+                    EnvironmentProbe.Report r = activity.envReport;
+                    ready[0] = r != null && !"pending".equals(r.attestation.status);
+                });
+                if (ready[0]) break;
                 SystemClock.sleep(150);
             }
-            EnvironmentProbe.Report rep = activity.envReport;
-            require(rep != null, "missing envReport");
-            results.putString("attestationStatus", rep.attestation.status);
-            results.putString("deviceLocked", String.valueOf(rep.attestation.deviceLocked));
-            results.putString("verifiedBootState", rep.attestation.verifiedBootState);
-            results.putString("sysPropsStatus", String.valueOf(rep.systemProps.get("_status")));
-            results.putString("viewRootStatus", String.valueOf(rep.viewRoot.get("status")));
-            results.putBoolean("uiAutomationAnomaly", Boolean.TRUE.equals(rep.accessibility.get("uiAutomationAnomaly")));
-            results.putInt("findingCount", rep.findings.size());
-            results.putString("findings", String.join(",", rep.findings));
+            int[] findingCount = new int[1];
+            boolean[] hasReport = new boolean[1];
+            runOnMainSync(() -> {
+                EnvironmentProbe.Report rep = activity.envReport;
+                if (rep == null) return;
+                hasReport[0] = true;
+                findingCount[0] = rep.findings.size();
+                results.putString("attestationStatus", rep.attestation.status);
+                results.putString("deviceLocked", String.valueOf(rep.attestation.deviceLocked));
+                results.putString("verifiedBootState", rep.attestation.verifiedBootState);
+                results.putString("sysPropsStatus", String.valueOf(rep.systemProps.get("_status")));
+                results.putString("viewRootStatus", String.valueOf(rep.viewRoot.get("status")));
+                results.putBoolean("uiAutomationAnomaly", Boolean.TRUE.equals(rep.accessibility.get("uiAutomationAnomaly")));
+                results.putInt("findingCount", rep.findings.size());
+                results.putString("findings", String.join(",", rep.findings));
+            });
+            require(hasReport[0], "missing envReport");
             toggle(R.id.probes);
-            expectText("1. 命中风险标签 (" + rep.findings.size() + ")");
+            expectText("1. 命中风险标签 (" + findingCount[0] + ")");
             runOnMainSync(activity.scenes::back);
             settle();
             if (scenes) exerciseScenes();
