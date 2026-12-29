@@ -34,6 +34,7 @@ configurations.configureEach {
 dependencies {
     implementation "androidx.appcompat:appcompat:1.7.0"
     implementation "androidx.core:core:1.15.0"
+    testImplementation "junit:junit:4.13.2"
 }
 
 def playerBinary = rootProject.file("../phone/target/aarch64-linux-android/release/ninjatap")
