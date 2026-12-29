@@ -86,9 +86,21 @@ func TestVisualCLIThroughTLS(t *testing.T) {
 		if r, _, _, _ := img.At(50, 50).RGBA(); r == 0 {
 			t.Fatal("preview lost the icon at (500,500)")
 		}
-		got := decode(t, cli(t, 0, "", append(tap, "--wait", "stable")...))
+		got := decode(t, cli(t, 0, "", append(tap, "--wait", "stable", "--no-save")...))
 		if got.After == nil || !got.After.Stable || !got.After.Changed || !bytes.Equal(got.Data, after) || count.Load() != 1 {
-			t.Fatal("stable wait", got.After, count.Load())
+			t.Fatal("stable wait with --no-save", got.After, count.Load())
+		}
+	})
+	t.Run("wait without screenshot or --no-save omits raw PNG", func(t *testing.T) {
+		count := visualPhone(t, before, after)
+		textOut := cli(t, 0, "", "home", "--wait", "stable")
+		if strings.TrimSpace(textOut) != "action executed, wait ready" || count.Load() != 1 {
+			t.Fatalf("unexpected plain output %q, injections %d", textOut, count.Load())
+		}
+		count2 := visualPhone(t, before, after)
+		jsonOut := decode(t, cli(t, 0, "", "--json", "--rotation", "0", "home", "--wait", "stable"))
+		if jsonOut.After == nil || !jsonOut.After.Stable || len(jsonOut.Data) != 0 || count2.Load() != 1 {
+			t.Fatalf("expected JSON without png blob, got %+v pngLen=%d", jsonOut.After, len(jsonOut.Data))
 		}
 	})
 	t.Run("guarded tap and stale replay", func(t *testing.T) {
@@ -108,10 +120,10 @@ func TestVisualCLIThroughTLS(t *testing.T) {
 			t.Fatal("stale guard", msg, count.Load())
 		}
 	})
-	t.Run("separate PNG and progress", func(t *testing.T) {
+	t.Run("separate PNG and progress with --no-save", func(t *testing.T) {
 		count := visualPhone(t, before, after)
 		var out, stderr bytes.Buffer
-		status := run(t.Context(), append(tap[1:], "--wait", "changed"), nil, &out, &stderr)
+		status := run(t.Context(), append(tap[1:], "--wait", "changed", "--no-save"), nil, &out, &stderr)
 		if status != 0 || !bytes.Equal(out.Bytes(), after) || !strings.Contains(stderr.String(), "wait ready") || count.Load() != 1 {
 			t.Fatalf("exit %d, stderr %q, injections %d", status, stderr.String(), count.Load())
 		}
@@ -119,7 +131,7 @@ func TestVisualCLIThroughTLS(t *testing.T) {
 	t.Run("timeout never repeats tap", func(t *testing.T) {
 		count := visualPhone(t, before, before)
 		var out, stderr bytes.Buffer
-		status := run(t.Context(), append(tap, "--wait", "changed", "--timeout", "500"), nil, &out, &stderr)
+		status := run(t.Context(), append(tap, "--wait", "changed", "--timeout", "500", "--no-save"), nil, &out, &stderr)
 		if status != 3 || stderr.Len() != 0 || count.Load() != 1 {
 			t.Fatalf("exit %d, stderr %q, injections %d", status, stderr.String(), count.Load())
 		}

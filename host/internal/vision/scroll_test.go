@@ -78,6 +78,55 @@ func TestScrollUnchanged(t *testing.T) {
 	}
 }
 
+func TestScrollUniformWhiteListRows(t *testing.T) {
+	// Mimic a clean chat/settings list: white background, identical row height
+	// and horizontal dividers, colored avatar icons, and sparse distinct text.
+	r := image.Rect(0, 0, 640, 1400)
+	render := func(offset int) *image.RGBA {
+		m := image.NewRGBA(r)
+		draw.Draw(m, r, image.White, image.Point{}, draw.Src)
+		const rowH = 180
+		for y := 0; y < r.Dy(); y++ {
+			line := y + offset
+			id, local := line/rowH, line%rowH
+			if local == rowH-1 {
+				for x := 0; x < r.Dx(); x++ {
+					m.SetRGBA(x, y, color.RGBA{230, 230, 230, 255})
+				}
+				continue
+			}
+			if local >= 30 && local < 140 {
+				avatar := color.RGBA{uint8(60 + (id*53)%170), uint8(80 + (id*97)%150), uint8(100 + (id*37)%140), 255}
+				for x := 24; x < 128; x++ {
+					m.SetRGBA(x, y, avatar)
+				}
+			}
+			// Distinct short title & subtitle glyphs per row.
+			if local >= 44 && local < 64 {
+				for x := 160; x < 340; x++ {
+					if (x*7+id*31+local*11)%19 < 7 {
+						m.SetRGBA(x, y, color.RGBA{24, 24, 24, 255})
+					}
+				}
+			}
+			if local >= 92 && local < 108 {
+				for x := 160; x < 480; x++ {
+					if (x*13+id*43+local*5)%29 < 6 {
+						m.SetRGBA(x, y, color.RGBA{96, 96, 96, 255})
+					}
+				}
+			}
+		}
+		return m
+	}
+	before := render(100)
+	after := render(100 + 757)
+	got := EstimateScroll(before, after, r)
+	if got.State != "moved" || got.DeltaY != -757 {
+		t.Fatalf("uniform white list scroll: got %+v, want moved delta_y=-757", got)
+	}
+}
+
 func TestScrollLowContrastAndWrap(t *testing.T) {
 	r := image.Rect(0, 0, 64, 200)
 	ramp := func(offset, period int) image.Image {

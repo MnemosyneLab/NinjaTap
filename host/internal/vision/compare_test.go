@@ -38,6 +38,12 @@ func TestChangedAndPageChanged(t *testing.T) {
 	if !PageChanged(before, after, area) {
 		t.Fatal("missed widespread changes to thin text")
 	}
+	if n, total := ChangedTileCount(before, after, area, 0); total != TileCount(area) || n < total/8 {
+		t.Fatalf("unexpected tile counts: changed=%d total=%d", n, total)
+	}
+	if n, _ := ChangedTileCount(before, after, area, 3); n != 3 {
+		t.Fatalf("expected early stop at limit 3, got %d", n)
+	}
 }
 
 func TestChangedTinyRegions(t *testing.T) {

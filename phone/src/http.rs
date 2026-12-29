@@ -357,17 +357,26 @@ fn screencap() -> HttpResponse {
 }
 
 fn screen_geometry() -> HttpResponse {
-    let rotation = match ready() {
-        Ok(rotation) => rotation,
-        Err(response) => return response,
+    let bridge = screen::bridge_available();
+    let mut body = match screen::ensure_ready() {
+        Ok(rotation) => {
+            let (width, height) = rotation.size();
+            serde_json::json!({
+                "status": "ok",
+                "rotation": rotation as u8,
+                "width": width,
+                "height": height,
+            })
+        }
+        Err(ScreenError::Blocked(Status::ScreenOff)) => {
+            serde_json::json!({ "status": "screen_off" })
+        }
+        Err(ScreenError::Blocked(status)) => return json_status(status, 200),
+        Err(ScreenError::Unreadable) => return text("could not read display state\n", 500),
     };
-    let (width, height) = rotation.size();
-    let body = serde_json::json!({
-        "status": "ok",
-        "rotation": rotation as u8,
-        "width": width,
-        "height": height,
-    });
+    if let Some(available) = bridge {
+        body["screen_bridge"] = serde_json::Value::Bool(available);
+    }
     bytes(body.to_string().into_bytes(), "application/json", 200)
 }
 

@@ -119,24 +119,35 @@ func scrollOffset(old, current []scrollRow) int {
 			second = i
 		}
 	}
-	viable := func(i int) bool {
+	evaluate := func(i int) (shifted, original int, ok bool) {
 		dy, v := i-h, votes[i]
 		overlap := h - abs(dy)
-		return v.count >= 6 && overlap >= max(8, h/6) &&
-			v.last-v.first >= overlap/4 && aligned(old, current, dy)
+		if v.count < 6 || overlap < max(8, h/6) || v.last-v.first < overlap/4 {
+			return 0, 0, false
+		}
+		return alignment(old, current, dy)
+	}
+	bestErr, bestOrig, bestOK := evaluate(best)
+	if votes[best].count <= 2*votes[second].count || !bestOK {
+		return 0
 	}
 	// A periodic pattern can match equally well in both directions even
 	// when one candidate has more votes simply due to greater overlap.
-	if votes[best].count <= 2*votes[second].count || !viable(best) || viable(second) {
-		return 0
+	// Only let a secondary candidate veto best when it also aligns cleanly
+	// rather than scraping under the threshold via uniform list grids.
+	if secErr, secOrig, secOK := evaluate(second); secOK {
+		periodic := secErr*10 < secOrig
+		comparable := int64(secErr)*int64(bestOrig) <= 4*int64(bestErr)*int64(secOrig)
+		if periodic || comparable {
+			return 0
+		}
 	}
 	return best - h
 }
 
 // The proposed translation must remove at least half of the visual changes
 // over the overlap. Count mismatches, not matching background pixels.
-func aligned(old, current []scrollRow, dy int) bool {
-	var original, shifted int
+func alignment(old, current []scrollRow, dy int) (shifted, original int, ok bool) {
 	start, end := max(0, -dy), len(old)-max(0, dy)
 	for x := range old[0] {
 		errors := 0
@@ -161,9 +172,9 @@ func aligned(old, current []scrollRow, dy int) bool {
 		// A whole strip of conflicting content (e.g. unrelated avatars
 		// alongside repeated labels) invalidates the proposed match.
 		if errors*3 > (end-start)*len(old[0][x]) {
-			return false
+			return 0, 0, false
 		}
 		shifted += errors
 	}
-	return shifted*4 < original
+	return shifted, original, shifted*4 < original
 }

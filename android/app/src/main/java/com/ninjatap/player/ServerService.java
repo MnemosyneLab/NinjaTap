@@ -77,6 +77,18 @@ public final class ServerService extends Service {
         context.startService(intent);
     }
 
+    static void stopOrphanedPlayer() {
+        State state = current;
+        if (state.running() || state.starting()) {
+            return;
+        }
+        try {
+            runSu("kill $(pidof ninjatap) >/dev/null 2>&1; rm -f /data/local/tmp/ninjatap.pid; exit 0");
+        } catch (Exception ignored) {
+            // Root may not be granted yet.
+        }
+    }
+
     @Override
     public IBinder onBind(Intent intent) {
         return null;

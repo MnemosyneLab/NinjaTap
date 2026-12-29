@@ -42,9 +42,9 @@ func TestOffline(t *testing.T) {
 			t.Fatal(c)
 		}
 	}
-	for _, line := range []string{"", "missing", "--bad", "--rotation 4 tap 1 1", "--rotation 0 home", "--view 300x650 tap 1 1",
+	for _, line := range []string{"", "missing", "--bad", "--rotation 4 tap 1 1", "--rotation 0 status", "--view 300x650 tap 1 1", "--rotation 0 --view 632x1368 home",
 		"status", "--json mcp", "tap 0", "tap 5 X", "taps", "taps 1 2 3", "hold_drag 1 2 3", "drag 1 2", "long_press 1 2",
-		"back 1", "push a", "write_clipboard", "write_clipboard --stdin x", "write_clipboard --bad", "--env-file= status",
+		"back 1", "home --wait stable --width 320", "push a", "write_clipboard", "write_clipboard --stdin x", "write_clipboard --bad", "--env-file= status",
 		"back --expect-text --ocr-only", "back --ocr-only --no-save", "back --ocr-only --width 16", "tap 1 2 --target-text --no-save", "screenshot --ocr --no-ocr a.png", "screenshot --bad a.png", "screenshot a.png b.png", "screenshot file.txt"} {
 		cli(t, 2, "", strings.Fields(line)...)
 	}
@@ -115,11 +115,12 @@ func TestPreview(t *testing.T) {
 }
 
 func TestScreenOffIsConnected(t *testing.T) {
+	reply := `{"status":"screen_off"}`
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" || r.URL.Path != "/screen" {
 			t.Error("unexpected operation on dark screen")
 		}
-		io.WriteString(w, `{"status":"screen_off"}`)
+		io.WriteString(w, reply)
 	}))
 	defer server.Close()
 	t.Setenv("NINJATAP_URL", server.URL)
@@ -129,6 +130,14 @@ func TestScreenOffIsConnected(t *testing.T) {
 	if got := cli(t, 0, "", "--json", "status"); strings.TrimSpace(got) != `{"text":"ok screen_off","screen_on":false}` {
 		t.Error(got)
 	}
+	reply = `{"status":"screen_off","screen_bridge":false}`
+	if got := cli(t, 0, "", "status"); strings.TrimSpace(got) != "ok screen_off screen_bridge=unavailable" {
+		t.Error(got)
+	}
+	if got := cli(t, 0, "", "--json", "status"); strings.TrimSpace(got) != `{"text":"ok screen_off screen_bridge=unavailable","screen_on":false,"screen_bridge":false}` {
+		t.Error(got)
+	}
+	reply = `{"status":"screen_off"}`
 	cli(t, 1, "", "tap", "0", "0")
 }
 
@@ -157,6 +166,10 @@ func TestCLIThroughTLS(t *testing.T) {
 			if payload.Rotation == 0 {
 				// Edge-navigation gestures (home/back) use the current /screen rotation.
 				break
+			}
+			if payload.Rotation == 2 && len(payload.Sequence) > 10 {
+				http.Error(w, `{"status":"rotation_changed"}`, 409)
+				return
 			}
 			if payload.Rotation != 2 || payload.Sequence[0].X != 500 || payload.Sequence[0].Y != 960 {
 				t.Error("invalid gesture", payload.Rotation, payload.Sequence[0])
@@ -189,6 +202,14 @@ func TestCLIThroughTLS(t *testing.T) {
 	for _, name := range []string{"home", "back", "unlock", "lock"} {
 		if cli(t, 0, "", name) != "ok\n" {
 			t.Fatal(name)
+		}
+	}
+	for _, name := range []string{"home", "back"} {
+		if cli(t, 0, "", "--rotation", "0", name) != "ok\n" {
+			t.Fatal(name)
+		}
+		if res := cli(t, 1, "", "--json", "--rotation", "2", name); strings.TrimSpace(res) != `{"error":"rotation_changed"}` {
+			t.Fatal(name, res)
 		}
 	}
 	result := cli(t, 1, "", "--json", "--rotation", "2", "--view", "632x1368", "tap_exact", "250", "480")

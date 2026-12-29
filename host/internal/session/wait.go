@@ -104,6 +104,11 @@ func (s *Session) action(ctx context.Context, r Request) (Result, error) {
 			return Result{}, errors.New("rotation_changed")
 		}
 		r.Rotation = &before.rotation
+	} else if r.Name == "home" || r.Name == "back" {
+		if r.Rotation != nil && *r.Rotation != before.rotation {
+			return Result{}, errors.New("rotation_changed")
+		}
+		r.Rotation = &before.rotation
 	}
 	layout, err := vision.Layout(r.Region, r.Width, before.img.Bounds().Dx(), before.img.Bounds().Dy())
 	if err != nil {
@@ -141,7 +146,8 @@ func (s *Session) observe(ctx context.Context, r Request, before snapshot, area 
 	defer cancel()
 	obs := &Observation{State: "timeout"}
 	var last snapshot
-	var quietSince time.Time
+	var quietSince, ambientSince time.Time
+	ambientFrames := 0
 
 	for watch.Err() == nil {
 		next, err := s.capture(watch)
@@ -158,10 +164,27 @@ func (s *Session) observe(ctx context.Context, r Request, before snapshot, area 
 		// Compare to the baseline too: a transient touch highlight that fades
 		// back to the original image does not establish a navigation.
 		obs.Changed = vision.Changed(before.img, next.img, area)
-		if last.img == nil || vision.Changed(last.img, next.img, area) {
-			quietSince = time.Now()
+		now := time.Now()
+		if last.img == nil {
+			quietSince = now
+			ambientSince = now
+			ambientFrames = 0
+		} else {
+			ambientCap := vision.TileCount(area) / 40
+			diffTiles, _ := vision.ChangedTileCount(last.img, next.img, area, ambientCap+1)
+			if diffTiles > 0 {
+				quietSince = now
+			}
+			if ambientCap == 0 || diffTiles > ambientCap {
+				ambientSince = now
+				ambientFrames = 0
+			} else {
+				ambientFrames++
+			}
 		}
-		obs.Stable = time.Since(quietSince) >= 160*time.Millisecond
+		strictStable := now.Sub(quietSince) >= 160*time.Millisecond
+		ambientStable := ambientFrames >= 2 && now.Sub(ambientSince) >= 450*time.Millisecond
+		obs.Stable = strictStable || ambientStable
 		last = next
 		matched := obs.Changed && (r.Wait == "changed" || obs.Stable)
 		if r.MeasureScroll && obs.Stable && r.ExpectText == "" && obs.Frames >= 3 {
