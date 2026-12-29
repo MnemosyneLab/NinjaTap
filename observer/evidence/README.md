@@ -83,3 +83,28 @@
 - `be2ed1ad` 是仪器测试。原靶面控制组完成后，直接在控件上执行语义动作，搜索「黄色路牌」命中一个会话，定位到林小满编号 24 的消息，发送模拟文字并检查本地回复。再搜索露营灯，加入购物车、增至两件，检查 178 元合计及结算后空车。返回码 -1，场景结束没有写入 stop 行。场景语义动作由测试代码直接调用，不能当成外部服务的操作证据。
 - `c1c4f98c` 从桌面启动入口进入。NinjaTap 打开周末野餐局，向前翻阅，长按引用阿梨的集合通知，点输入框，使用 ADB 输入 9 个测试字符，再用 NinjaTap 发送。日志里抬手时滚动位移为 −1176 px，引用位置为 17。随后用 NinjaTap 返回并打开购物，选择出行分类，先后加购松塔露营灯和山谷帆布包，把灯增加至两件，模拟结算 3 件共 237 元。核对行为记录、重置模拟，确认未读总数恢复为 25，回到首页锁屏。
 - 第二轮共 14 条场景手势，均为 NinjaTap，按下与抬起核验均通过。操作来源由外部操作记录确定。首页按钮、行为列表与系统返回不计入场景手势。两页均使用 NinjaTap 截图核对，第二轮系统截图与录屏状态回调均为 0。未在新页面复测实体按键、真实常驻服务、粘贴菜单或真人基线。
+
+## 增强风控探针与动力学实测（2026-12-29）
+
+在同一台 HONOR DNY-NX9（Android 16 / API 36）上复测增强后的风控探针、私有接口反射、硬件密钥证明与 IMU/动力学联动。样本见 [risk-signals.jsonl](risk-signals.jsonl) 与 [risk-probe.txt](risk-probe.txt)，运行 `python3 observer/report.py observer/evidence/risk-signals.jsonl` 可复核。该 Debug APK 的 SHA-256 为 `4b66d4c727adfe229fe6b6b72dca396d1eeeeb85d28c4a7993d6932c71ed0380`。
+
+### 私有接口与环境探针在 Android 16 上的真实表现
+
+| 探针类别 | 荣耀 DNY-NX9（API 36）实测结果 | 抗对抗 / 误报说明 |
+|---|---|---|
+| **Key Attestation（TEE）** | `status=ok`，链长 5，级别 `tee`，根证书 Google Key Attestation CA1，`deviceLocked=true`，`verifiedBootState=verified`，`osPatchLevel=202609` | 零权限可正常读出硬件签名 `RootOfTrust`；该设备环境下仍回报已锁定且 verified，说明仅靠本地离线读取无法排除底层 TEE/KernelSU 隐藏方案，生产风控需配合服务端证书链校验与吊销列表。 |
+| **`SystemProperties` 反射** | `ok`：`ro.debuggable=0`、`ro.build.tags=release-keys`、`ro.boot.verifiedbootstate=green`、`init.svc.adbd=running`、`sys.usb.state=hisuite,mtp,mass_storage,adb` | API 36 仍允许普通应用读取可读系统属性；能清晰捕捉 `adbd` 运行与 USB ADB 状态。 |
+| **Framework / Binder 反射** | `WindowManagerGlobal.getViewRootNames()` `ok`（`count=1`）；`View.getViewRootImpl()` `ok`（内部 `mWindowAttributes` 受限为 `None`）；`ServiceManager.checkService` `ok`（`input`/`SurfaceFlinger` `visible`，`adb` `null`）；`Display.getDisplayInfo` 与 `AccessibilityManager` 私有字段 `blocked` | 如实区分可访问与被 Android 16 非 SDK 限制拦截的接口，不绕过隐藏 API 限制。 |
+| **沙箱 `/proc` 与路径 `errno`** | `TracerPid=0`、`seccomp=2`、`mapsHits=""`、`procNetTcp=denied`；`/data/adb`、`/data/adb/ksu`、`/data/adb/magisk` 均返回 `EACCES`；`/proc/self/mountinfo` 含 9 条只读荣耀 `/preas` OEM overlay（`suspiciousOverlayMounts=0`） | 经真机核对排除两类典型误报：GKI 原生存在的 `/debug_ramdisk`、荣耀原厂 `/preas` 只读 overlay，以及系统内建 `id=-1` 的 `Virtual` 键盘。 |
+| **无障碍交叉核验** | 正常启动 `uiAutomationAnomaly=false`（8 项环境风险）；`09cbf4e6` 中 `UiAutomation` 接入后立即触发 `uiAutomationAnomaly=true`（`enabled=true` 且 `serviceCount=0`，升至 9 项） | 可在无私有权限下稳定捕捉 `UiAutomation` 注入态。 |
+
+### NinjaTap vs ADB 动力学与 IMU 联动对照（会话 `4aba4d68`）
+
+| 对照组 | 手势数 | 设备与核验 | IMU 联动 | 动力学与异常标记 |
+|---|---:|---|---|---|
+| **组 0：NinjaTap 点按**（`tap`×2、`taps`×3、`tap_exact`×5） | 10 | `internal (#6)`，`↓`/`↑` 10/10 `verified` | **10/10 `imu_still`**（`gyroPeak=0.0000`，倾角 2°） | 压力曲线 10/10 `bell`，但**亚像素均值 0.00**（全整数像素），`dup_timestamps` 10/10，`tap_exact` 第 4–5 次命中 `same_point_streak` |
+| **组 1：NinjaTap 复合手势**（长按、拖/慢拖/快甩/按住拖、双指缩放×2） | 7 | `internal (#6)`，`↓` 7/7 `verified`，`↑` 5 `verified` / 2 `unverified` | **7/7 `imu_still`**（含 1.84 s / 92 样本的 `hold_drag`） | 压力曲线 7/7 `bell`、轨迹弯曲偏离 4–17 px、接触轴均为 `varying`，但 `dup_timestamps` 7/7、`unverified_up` 2/7 |
+| **组 2：ADB 输入**（`input tap`、`input swipe`、`keyevent VOLUME_UP`） | 2 + 1 按键 | `virtual (#-1)`，`↓`/`↑` 2/2 `verified`；按键 `virtual` + `verified` | **2/2 `imu_still`** | 全面暴露：`virtual_device` 2/2、`zero_touch_major` 2/2（长轴 0.0 px）、`zero_duration_tap` 1/1（0 ms 点按）、`laser_straight` 1/1（偏离 0.0 px） |
+| **组 3：风控探针页** | 1 | `internal (#6)`，`verified` | `imu_still` | 页面渲染与返回正常，`lock` 后正常落盘 `stop`（1661 帧中仅 3 帧掉帧，LTPO 120Hz↔60Hz 校准准确） |
+
+**新增认识**：即使 NinjaTap 在 `evdev` 层模拟了 `internal` 设备、钟形压力曲线、接触椭圆变化与弯曲轨迹，在设备静止放置且无物理接触时，**IMU 零微震（`imu_still`）**、**点按零亚像素分布**、**长按/按住拖的 `UP` 核验失败**以及**环境层 ADB/调试/代理/侧载信号**仍会留下清晰的可观测特征。同时仍需注意：真人把手机平放硬桌面轻触时也可能出现低 IMU 幅度，上述指标用于风险分层与研究对照，不应单凭单一信号直接定性。

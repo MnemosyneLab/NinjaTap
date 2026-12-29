@@ -1,0 +1,18 @@
+INSTRUMENTATION_RESULT: attestationStatus=ok
+INSTRUMENTATION_RESULT: clicks=1
+INSTRUMENTATION_RESULT: deviceLocked=true
+INSTRUMENTATION_RESULT: findingCount=9
+INSTRUMENTATION_RESULT: findings=adbd_running,usb_state_adb,adb_enabled,dev_options_on,ui_automation_anomaly,vpn_active,http_proxy_active,sideloaded_apk,app_debuggable
+INSTRUMENTATION_RESULT: nodeInitializations=2
+INSTRUMENTATION_RESULT: plainMarker=present
+INSTRUMENTATION_RESULT: restoredMarker=present
+INSTRUMENTATION_RESULT: scenes=chat+cart ok
+INSTRUMENTATION_RESULT: secureMarker=absent
+INSTRUMENTATION_RESULT: semanticRequests=1
+INSTRUMENTATION_RESULT: sensitiveMarker=present
+INSTRUMENTATION_RESULT: sensitiveNodeFound=true
+INSTRUMENTATION_RESULT: sysPropsStatus=ok
+INSTRUMENTATION_RESULT: uiAutomationAnomaly=true
+INSTRUMENTATION_RESULT: verifiedBootState=verified
+INSTRUMENTATION_RESULT: viewRootStatus=ok
+INSTRUMENTATION_CODE: -1
