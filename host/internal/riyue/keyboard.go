@@ -62,3 +62,26 @@ func Points(keys string) ([]gesture.Point, error) {
 	}
 	return points, nil
 }
+
+// Sequence sends one deterministic contact per key. The player emits a
+// separate release frame on up. No generic gesture sampling is involved.
+func Sequence(keys string) ([]gesture.Step, int, error) {
+	// One millisecond per phase was the fastest trial. Keep one extra
+	// millisecond per phase for the calibrated keyboard (docs/riyue.md).
+	const holdMS, gapMS = 2, 2
+	points, err := Points(keys)
+	if err != nil {
+		return nil, 0, err
+	}
+	steps := make([]gesture.Step, 0, 4*len(points)-1)
+	for i, p := range points {
+		if i > 0 {
+			steps = append(steps, gesture.Step{Action: "sleep", MS: gapMS})
+		}
+		steps = append(steps,
+			gesture.Step{Action: "down", Contact: &gesture.Contact{Point: p, Pressure: 248, Major: 171, Minor: 154}},
+			gesture.Step{Action: "sleep", MS: holdMS},
+			gesture.Step{Action: "up"})
+	}
+	return steps, len(points)*holdMS + (len(points)-1)*gapMS, nil
+}

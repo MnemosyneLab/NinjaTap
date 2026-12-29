@@ -8,6 +8,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/MnemosyneLab/NinjaTap/host/internal/gesture"
 	"github.com/MnemosyneLab/NinjaTap/host/internal/riyue"
 )
 
@@ -42,7 +43,7 @@ func TestTypeKeys(t *testing.T) {
 				res, err := s.typeKeys(t.Context(), r, keys, ready)
 				switch name {
 				case "ok":
-					if err != nil || p.injections != 1 || p.captures != 2 || res.FrameID == "" || res.FrameID == "current" || len(res.PNG) == 0 || !strings.Contains(res.Text, "unverified") {
+					if err != nil || res.InputTiming == nil || res.InputTiming.SettleMS != 200 || p.injections != 1 || p.captures != 2 || res.FrameID == "" || res.FrameID == "current" || len(res.PNG) == 0 || !strings.Contains(res.Text, "unverified") {
 						t.Fatal(err, p.injections, p.captures, res.Text)
 					}
 				case "capture failure":
@@ -56,5 +57,24 @@ func TestTypeKeys(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+type failedKeyboard struct{ waitPhone }
+
+func (p *failedKeyboard) Inject(_ context.Context, _ int, _ []gesture.Step, _ int) error {
+	p.injections++
+	return context.DeadlineExceeded
+}
+
+func TestKeyboardDeliveryUncertain(t *testing.T) {
+	base := waitFrame(t, image.Rectangle{})
+	p := &failedKeyboard{waitPhone: waitPhone{frames: [][]byte{base}}}
+	s := New(p)
+	s.reference = reference{id: "before", raw: base}
+	r := Request{Name: "type_riyue", GuardFrame: "before"}
+	_, err := s.typeKeys(t.Context(), r, "ooo ", func(image.Image) bool { return true })
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "partial") || s.reference.id != "" || p.injections != 1 || p.captures != 1 {
+		t.Fatal(err, p.injections, p.captures)
 	}
 }
