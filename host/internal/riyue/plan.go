@@ -21,6 +21,14 @@ const digest = "5f26866ba23b89e48581aec9a86ecdbe36a7aadb96f05911471b54e4a1964780
 
 type dictionary map[rune]string
 
+func adjacentArchive(exe string) (string, error) {
+	real, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(real), archive), nil
+}
+
 func load() (dictionary, error) {
 	path := os.Getenv("NINJATAP_RIYUE_ZIP")
 	if path == "" {
@@ -28,7 +36,10 @@ func load() (dictionary, error) {
 		if err != nil {
 			return nil, err
 		}
-		path = filepath.Join(filepath.Dir(exe), archive)
+		path, err = adjacentArchive(exe)
+		if err != nil {
+			return nil, err
+		}
 	}
 	f, err := os.Open(path)
 	if err != nil {

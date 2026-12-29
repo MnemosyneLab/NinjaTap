@@ -51,3 +51,22 @@ func TestKeyboard(t *testing.T) {
 		t.Fatal(pts)
 	}
 }
+
+func TestSymlinkedExecutable(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "ninjatap")
+	if err := os.WriteFile(exe, nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "ninjatap")
+	if err := os.Symlink(exe, link); err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := adjacentArchive(link); err != nil || got != filepath.Join(want, archive) {
+		t.Fatal(got, err)
+	}
+}
