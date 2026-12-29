@@ -18,7 +18,7 @@ import (
 	"github.com/MnemosyneLab/NinjaTap/host/internal/vision"
 )
 
-const Version = "1.0.0"
+const Version = "1.1.0"
 
 type Device interface {
 	Status(context.Context) (int, error)
