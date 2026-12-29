@@ -7,6 +7,9 @@
     <string name="overlay">隐藏非系统悬浮窗  ·  31+</string>
     <string name="access_sensitive">靶面无障碍数据敏感  ·  34+</string>
     <string name="content_sensitive">靶面共享内容敏感  ·  35+</string>
-    <string name="notice">仅在本页可见时监听。系统可能提示截屏检测。环境状态、异常提示和核验结果均无法确认操作者。\n\n下一组会保存计数快照、重置靶面。回调与点击按本次前台会话累计。记录仅保存在本应用内。</string>
+    <string name="notice">仅观察本应用内的测试操作。聊天和购物均为本地模拟，勿输入真实信息。系统可能提示截屏检测。环境状态、异常提示和核验结果均无法确认操作者。\n\n下一组会保存计数快照、重置靶面。回调与点击按本次前台会话累计。记录仅保存在本应用内。</string>
     <string name="policy_hint">开关只用于本页。是否实际受阻需在采集端核对。</string>
+    <string name="chat">聊天</string>
+    <string name="shop">购物</string>
+    <string name="history">行为记录</string>
 </resources>

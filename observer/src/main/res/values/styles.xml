@@ -32,4 +32,10 @@
         <item name="android:background">#D2DFE0</item>
         <item name="android:layout_marginVertical">14dp</item>
     </style>
+    <style name="Shortcut">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
 </resources>

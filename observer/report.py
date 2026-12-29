@@ -22,7 +22,7 @@ def summarize(rows):
         for row in events:
             event = row["event"]
             if event == "gesture":
-                groups[row["mark"]].append(row)
+                groups[(row["mark"], row.get("page", "lab"))].append(row)
                 continue
             if event == "click":
                 continue
@@ -34,8 +34,8 @@ def summarize(rows):
                 environment = state
             print(f"  {row['ms']:>6} {event}", " ".join(f"{k}={v}" for k, v in fields.items()))
         print("  点击路径", counts(e["via"] for e in events if e["event"] == "click"))
-        for mark, gestures in groups.items():
-            print(f"  组 {mark}  n={len(gestures)}", counts(g["kind"] for g in gestures),
+        for (mark, page), gestures in groups.items():
+            print(f"  组 {mark}  {page}  n={len(gestures)}", counts(g["kind"] for g in gestures),
                   counts(g["device"] for g in gestures),
                   "↓", counts(g["down"] for g in gestures), "↑", counts(g["up"] for g in gestures),
                   "接触轴", counts(g["axes"] for g in gestures),

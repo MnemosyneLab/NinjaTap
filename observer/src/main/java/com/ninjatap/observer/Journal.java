@@ -10,6 +10,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -23,6 +24,9 @@ final class Journal {
     private final long origin = SystemClock.elapsedRealtime();
     private final Activity owner;
     private boolean failed;
+    final ArrayDeque<String> recent = new ArrayDeque<>();
+    String page = "lab";
+    int group;
 
     Journal(Activity owner) {
         this.owner = owner;
@@ -33,7 +37,40 @@ final class Journal {
         row.put("run", run);
         row.put("ms", SystemClock.elapsedRealtime() - origin);
         row.put("event", type);
+        row.put("page", page);
+        row.put("mark", group);
         for (int i = 0; i < fields.length; i += 2) row.put((String) fields[i], fields[i + 1]);
+        String summary = switch (type) {
+            case "gesture" -> row.get("kind") + " · " + row.get("durationMs") + " ms · "
+                    + row.get("device") + "\n核验 ↓ " + row.get("down") + "   ↑ " + row.get("up")
+                    + ((int) row.get("samePointTaps") >= 4 ? "  同点连击" : "")
+                    + ("constant".equals(row.get("axes")) ? "  恒定接触轴" : "")
+                    + (Boolean.TRUE.equals(row.get("covered")) || Boolean.TRUE.equals(row.get("partial"))
+                    ? "  遮挡" : "");
+            case "behavior" -> row.get("action") + (row.containsKey("value")
+                    ? "  ·  " + row.get("value") : "");
+            case "semanticRequest" -> "语义请求 · " + row.get("target") + "  #" + row.get("actionId");
+            case "capture" -> "系统截屏回调";
+            case "recording" -> "录屏状态 · " + row.get("state");
+            case "mark" -> "下一组";
+            case "page" -> "进入页面";
+            case "start" -> "开始观测";
+            default -> null;
+        };
+        if (summary != null && !page.equals("history")) {
+            String title = switch (page) {
+                case "lab" -> "观察室";
+                case "inbox" -> "消息列表";
+                case "chat" -> "聊天";
+                case "shop" -> "小集市";
+                case "product" -> "商品详情";
+                case "cart" -> "购物车";
+                case "receipt" -> "模拟订单";
+                default -> page;
+            };
+            recent.addFirst(row.get("ms") + " ms   ·   " + title + "   ·   组 " + group + "\n" + summary);
+            if (recent.size() > 60) recent.removeLast();
+        }
         WRITER.execute(() -> {
             if (failed) return;
             try {

@@ -4,32 +4,21 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.hardware.input.InputManager;
 import android.os.Bundle;
 import android.util.AttributeSet;
-import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewConfiguration;
 import android.view.accessibility.AccessibilityNodeInfo;
 
 import java.util.Locale;
 
-import static android.os.Build.VERSION.SDK_INT;
-
-/** The sole input surface. No activity-wide listeners, keyboard contents or device identifiers. */
+/** Dedicated gesture test surface. No activity-wide listeners, keyboard contents or device identifiers. */
 public final class ProbePad extends View {
     private final ObserverActivity owner;
     private final float density;
-    private final int slop;
-    private final InputManager input;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
-    private Gesture.Repeats repeats;
-    private Gesture gesture;
-    private String device, down, tool;
-    private int source;
-    private int total;
+    private GestureRecorder recorder;
     private boolean semantic, touch;
     int mark;
     String result, detail;
@@ -38,8 +27,6 @@ public final class ProbePad extends View {
         super(context, attrs);
         owner = (ObserverActivity) context;
         density = getResources().getDisplayMetrics().density;
-        slop = ViewConfiguration.get(owner).getScaledTouchSlop();
-        input = owner.getSystemService(InputManager.class);
         setContentDescription("观测靶面");
         setFocusable(true);
         setOnClickListener(v -> {
@@ -53,9 +40,7 @@ public final class ProbePad extends View {
 
     void newSeries(int number) {
         mark = number;
-        repeats = new Gesture.Repeats();
-        gesture = null;
-        total = 0;
+        recorder = new GestureRecorder(owner);
         result = "在靶面点按、长按或滑动";
         detail = "只记录靶面内开始的触摸。\n系统核验通过也无法确认是真人。";
         path.reset();
@@ -85,65 +70,23 @@ public final class ProbePad extends View {
         return super.performClick();
     }
 
-    private String verify(MotionEvent e) {
-        if (SDK_INT < 30) return "unsupported";
-        try {
-            return input.verifyInputEvent(e) == null ? "unverified" : "verified";
-        } catch (RuntimeException ex) {
-            return "error";
-        }
-    }
-
-    private static String deviceType(InputDevice device) {
-        if (device == null) return "unknown";
-        if (device.isVirtual()) return "virtual";
-        if (SDK_INT < 29) return "nonVirtual";
-        return device.isExternal() ? "external" : "internal";
-    }
-
     @Override public boolean onTouchEvent(MotionEvent e) {
         int action = e.getActionMasked();
+        Gesture g = recorder.accept(e, mark);
+        if (g == null) return false;
         if (action == MotionEvent.ACTION_DOWN) {
             getParent().requestDisallowInterceptTouchEvent(true);
-            gesture = new Gesture(e.getEventTime(), e.getPointerId(0), e.getX(), e.getY());
-            device = deviceType(e.getDevice());
-            tool = switch (e.getToolType(0)) {
-                case MotionEvent.TOOL_TYPE_FINGER -> "finger";
-                case MotionEvent.TOOL_TYPE_STYLUS -> "stylus";
-                case MotionEvent.TOOL_TYPE_MOUSE -> "mouse";
-                case MotionEvent.TOOL_TYPE_ERASER -> "eraser";
-                case MotionEvent.TOOL_TYPE_UNKNOWN -> "unknown";
-                default -> "other";
-            };
-            source = e.getSource();
-            down = verify(e);
             path.reset();
-            path.moveTo(e.getX(), e.getY());
+            path.moveTo(g.x, g.y);
         }
-        Gesture g = gesture;
-        if (g == null) return false;
-        g.flags |= e.getFlags();
-        g.pointers = Math.max(g.pointers, e.getPointerCount());
-        if (e.getPointerCount() == 2) {
-            g.span((float) Math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1)));
-        }
-        int i = e.findPointerIndex(g.pointer);
-        if (i >= 0) {
-            g.history += e.getHistorySize();
-            for (int h = 0; h < e.getHistorySize(); h++) {
-                g.sample(e.getHistoricalX(i, h), e.getHistoricalY(i, h),
-                        e.getHistoricalPressure(i, h), e.getHistoricalSize(i, h));
-            }
-            g.sample(e.getX(i), e.getY(i), e.getPressure(i), e.getSize(i));
-            path.lineTo(g.x, g.y);
-        }
+        path.lineTo(g.x, g.y);
         invalidate();
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             getParent().requestDisallowInterceptTouchEvent(false);
-            g.cancelled = action == MotionEvent.ACTION_CANCEL;
-            g.duration = e.getEventTime() - g.start;
-            gesture = null;
-            if (finish(g, g.cancelled ? "n/a" : verify(e))) {
+            result = recorder.result;
+            detail = recorder.detail;
+            owner.render();
+            if (recorder.kind.equals("tap")) {
                 touch = true;
                 try {
                     performClick();
@@ -153,38 +96,6 @@ public final class ProbePad extends View {
             }
         }
         return true;
-    }
-
-    private boolean finish(Gesture g, String up) {
-        String kind = g.kind(slop, ViewConfiguration.getLongPressTimeout());
-        String axes = g.axes(density);
-        int streak = repeats.accept(g, kind);
-        boolean covered = (g.flags & MotionEvent.FLAG_WINDOW_IS_OBSCURED) != 0;
-        Boolean partial = SDK_INT < 29 ? null : (g.flags & MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0;
-        owner.log.add("gesture", "mark", mark, "index", ++total, "kind", kind,
-                "source", source, "device", device, "tool", tool, "down", down, "up", up,
-                "covered", covered, "partial", partial, "durationMs", g.duration, "pointers", g.pointers,
-                "spanStart", g.firstSpan, "spanEnd", g.lastSpan,
-                "samples", g.samples, "history", g.history, "x0", g.x0, "y0", g.y0, "x1", g.x, "y1", g.y,
-                "pathPx", Math.round(g.path), "pressureMin", g.minPressure, "pressureMax", g.maxPressure,
-                "sizeMin", g.minSize, "sizeMax", g.maxSize, "axes", axes, "samePointTaps", streak);
-        String label = switch (kind) {
-            case "tap" -> "点按";
-            case "move" -> "滑动";
-            case "hold" -> "长按";
-            case "multi" -> "多指";
-            default -> "已取消";
-        };
-        String note = covered || Boolean.TRUE.equals(partial) ? "遮挡标记"
-                : streak >= 4 ? "同点连击 × " + streak : axes.equals("constant") ? "恒定接触轴" : "";
-        result = label + "   " + g.duration + " ms   " + g.samples + " 样本   " + note;
-        String distance = g.pointers == 2 && g.firstSpan != null
-                ? "间距 " + Math.round(g.firstSpan) + " → " + Math.round(g.lastSpan)
-                : "路径 " + Math.round(g.path);
-        detail = String.format(Locale.ROOT, "压力 %.2f–%.2f    %s px    %d 指\n设备 %s   工具 %s\n核验 ↓ %s   ↑ %s",
-                g.minPressure, g.maxPressure, distance, g.pointers, device, tool, down, up);
-        owner.render();
-        return kind.equals("tap");
     }
 
     @Override protected void onDraw(Canvas c) {

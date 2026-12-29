@@ -4,6 +4,26 @@
 
 [荣耀 DNY-NX9 实测与误报分析](evidence/README.md) · [原始事件](evidence/events.jsonl) · [仪器测试](src/androidTest/java/com/ninjatap/observer/ProbeTest.java)
 
+## 聊天与购物演练
+
+从首页打开「聊天」或「购物」，底部「记录」显示本次前台会话最近 60 条摘要。点击返回可继续操作。首页「行为记录」也能打开同一份列表。点右上角「重置模拟」恢复初始消息、未读数和空购物车，保留日志。模拟状态随当前 Activity 保留，重建 Activity 或重新启动会回到初始数据。
+
+- **聊天**有 24 个会话，预置 [279 条消息](src/main/assets/chats.txt)。支持联系人和正文搜索，命中正文时高亮最近一条。点开会话清除未读，长按气泡引用，点击引用栏取消。可用快捷回复、输入框或键盘发送。发送后会话置顶，除文件传输助手外有简单的本地规则回复。返回列表后保留草稿。
+- **购物**有 8 款带插图的商品，可搜索名称或颜色，切换分类，查看详情，加购，在购物车增减数量或移除。每款最多 99 件。详情页「去结算」会将当前商品至少加入一件，进入购物车。「模拟结算」显示总件数和合计、清空购物车。所有操作均在本地完成。
+- **观测**沿用首页组号，在场景容器分发触摸时采样，保留滚动、长按、输入事件核验、遮挡和重复触摸特征。场景内截屏和录屏监听沿用同一 Activity。窗口保护开关作用于整个窗口，两项靶面敏感开关只设置在原靶面。行为记录列表不采样手势。
+
+### 可以直接交给 NinjaTap 的任务
+
+| 任务 | 核对点 |
+|---|---|
+| 找到林小满问骑行的会话，引用她最终确认的集合时间与地点，回复「好的，收到」 | 区分林小曼和林小满 · 花艺。确认周六 8:45，青石公园西门，黄色路牌 |
+| 翻阅周末野餐局，确认谁带垃圾袋，雨天去哪 | 老许，旁边的桌游店 |
+| 搜索 NT-4826，打开命中的消息 | 文件传输助手的取照片备忘，高亮命中行 |
+| 顾远问耳机价格，去小集市查价，回到他的会话报价 | 云朵无线耳机，269 元，低于 300 元预算 |
+| 按文件传输助手的清单，买两盏松塔露营灯和一个山谷帆布包 | 购物车应为 3 件、237 元，模拟结算后应为空 |
+
+演练时先确认手机上的组号、会话名、商品名和当前滚动位置，再按截图定位。比较不同操作方式时，用「重置模拟」恢复数据，回到首页点「下一组」区分样本。详见[荣耀真机演练](evidence/README.md#聊天与购物演练)。
+
 ## 构建与启动
 
 在仓库根目录执行。验证环境为 Gradle 8.14.9、JDK 21、Android Gradle Plugin 8.13.0、SDK 36 和 Build Tools 35.0.0。Java 17，minSdk 26，targetSdk 36。与控制端共用默认 Gradle 缓存。首次构建需能访问 Google Maven 和 Maven Central。
@@ -23,7 +43,11 @@ adb -d shell am start -W -a android.intent.action.MAIN -c android.intent.categor
 
 ### 读出证据
 
-App 在私有目录异步写入 JSON Lines，约 256 KiB 轮换一次，只保留当前和上一份。只记录靶面内开始的触摸摘要、相对时间、开关与回调计数。无设备标识、包列表、按键内容、剪贴板、图片或原始屏幕坐标。不要在试验区绘制密码或真实图案。
+App 在私有目录异步写入 JSON Lines，约 256 KiB 轮换一次，只保留当前和上一份。新版事件带有页面 `page` 和组号 `mark`。靶面坐标相对靶面，场景坐标相对场景容器。报告按会话、组号和页面汇总。旧版无页面字段的样本按靶面处理。
+
+- `page` 表示进入或重新渲染场景。页面名包括 lab、inbox、chat、shop、product、cart、receipt、history。
+- `behavior` 包含操作名和可选的对象编号 `item`、数值 `value`。反映会话及商品选择、抬手时滚动位移、引用消息位置、聚焦、每次创建输入框后的首次编辑、菜单粘贴、搜索及发送字数、购物车变化和结算结果。编号从 0 开始，长度按 Unicode 码点。位移不含后续惯性。快捷填充也可产生编辑事件。没有写入输入正文、搜索词、剪贴板或设备标识。
+- `semanticRequest` 记录所观察控件的语义请求及动作编号，与实际业务结果分开。首页点击计数仅指靶面，语义点击请求还包含模拟控件。键盘内部操作和其他 App 的事件不在采样范围。
 
 ```bash
 # 离线复核本仓库样本，Python 3.9+，仅标准库
@@ -72,6 +96,13 @@ python3 observer/report.py observer/build/qa/latest.jsonl
 gradle -p observer --build-cache assembleDebugAndroidTest
 adb -d install -r -t observer/build/outputs/apk/androidTest/debug/observer-debug-androidTest.apk
 adb -d shell am instrument -w com.ninjatap.observer.test/com.ninjatap.observer.ProbeTest
+```
+
+追加场景测试可执行以下命令。该模式在原靶面测试后直接对本应用控件调用语义动作，验证聊天搜索和发送、商品搜索和数量、结算金额与空购物车。
+
+```bash
+adb -d shell am instrument -w -e scenes true com.ninjatap.observer.test/com.ninjatap.observer.ProbeTest
+python3 observer/report.py observer/evidence/scenes.jsonl
 ```
 
 成功为 `INSTRUMENTATION_CODE: -1`。测试先通过节点执行语义点击，再在本地调用一次普通点击。对照敏感标记，读取截图中央靶心像素后立即回收图片。普通与恢复后必须能看到靶心，安全窗口下的观测值如实输出。测试结果中的 `clicks` 和 `nodeInitializations` 取自第一次点击后，日志里的 `mark` 是整轮累计。测试包可单独卸载。

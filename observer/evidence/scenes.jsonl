@@ -1,0 +1,137 @@
+{"run":"be2ed1ad","ms":0,"event":"start","page":"lab","mark":0,"api":36,"density":3.5,"slopPx":28,"holdMs":400}
+{"run":"be2ed1ad","ms":3,"event":"registered","page":"lab","mark":0,"capture":"listening","recordingInitial":"notVisible","services":"listening"}
+{"run":"be2ed1ad","ms":4,"event":"accessibility","page":"lab","mark":0,"reason":"initial","enabled":false,"serviceCount":0,"exploration":false}
+{"run":"be2ed1ad","ms":4,"event":"policies","page":"lab","mark":0,"secure":false,"overlay":false,"accessSensitive":false,"contentSensitive":false}
+{"run":"be2ed1ad","ms":1148,"event":"accessibility","page":"lab","mark":0,"reason":"enabledChanged","enabled":true,"serviceCount":0,"exploration":false}
+{"run":"be2ed1ad","ms":1648,"event":"click","page":"lab","mark":0,"via":"semantic"}
+{"run":"be2ed1ad","ms":1650,"event":"semanticClick","page":"lab","mark":0,"handled":true}
+{"run":"be2ed1ad","ms":2178,"event":"click","page":"lab","mark":0,"via":"other"}
+{"run":"be2ed1ad","ms":2697,"event":"policy","page":"lab","mark":0,"name":"accessSensitive","requested":true,"call":"ok"}
+{"run":"be2ed1ad","ms":3489,"event":"policy","page":"lab","mark":0,"name":"accessSensitive","requested":false,"call":"ok"}
+{"run":"be2ed1ad","ms":4265,"event":"policy","page":"lab","mark":0,"name":"overlay","requested":true,"call":"ok"}
+{"run":"be2ed1ad","ms":5043,"event":"policy","page":"lab","mark":0,"name":"overlay","requested":false,"call":"ok"}
+{"run":"be2ed1ad","ms":5830,"event":"policy","page":"lab","mark":0,"name":"contentSensitive","requested":true,"call":"ok"}
+{"run":"be2ed1ad","ms":6678,"event":"policy","page":"lab","mark":0,"name":"contentSensitive","requested":false,"call":"ok"}
+{"run":"be2ed1ad","ms":7515,"event":"policy","page":"lab","mark":0,"name":"secure","requested":true,"call":"ok"}
+{"run":"be2ed1ad","ms":8349,"event":"policy","page":"lab","mark":0,"name":"secure","requested":false,"call":"ok"}
+{"run":"be2ed1ad","ms":9196,"event":"accessibility","page":"lab","mark":1,"reason":"mark","enabled":true,"serviceCount":0,"exploration":false}
+{"run":"be2ed1ad","ms":9197,"event":"mark","page":"lab","mark":1,"captureCallbacks":0,"recording":"notVisible","recordingCallbacks":0,"nodeInitializations":5,"toolTrue":5,"toolUnknown":0,"semanticClicks":1,"clicks":2}
+{"run":"be2ed1ad","ms":9717,"event":"page","page":"inbox","mark":1}
+{"run":"be2ed1ad","ms":10339,"event":"semanticRequest","page":"inbox","mark":1,"target":"聚焦搜索框","actionId":2097152}
+{"run":"be2ed1ad","ms":10344,"event":"behavior","page":"inbox","mark":1,"action":"首次编辑"}
+{"run":"be2ed1ad","ms":10358,"event":"semanticRequest","page":"inbox","mark":1,"target":"搜索","actionId":16}
+{"run":"be2ed1ad","ms":10358,"event":"behavior","page":"inbox","mark":1,"action":"搜索"}
+{"run":"be2ed1ad","ms":10358,"event":"behavior","page":"inbox","mark":1,"action":"搜索长度","value":4}
+{"run":"be2ed1ad","ms":10360,"event":"page","page":"inbox","mark":1}
+{"run":"be2ed1ad","ms":10371,"event":"behavior","page":"inbox","mark":1,"action":"匹配会话数","value":1}
+{"run":"be2ed1ad","ms":10390,"event":"semanticRequest","page":"inbox","mark":1,"target":"打开会话 · 林小满","actionId":16}
+{"run":"be2ed1ad","ms":10391,"event":"behavior","page":"inbox","mark":1,"action":"打开会话 · 林小满"}
+{"run":"be2ed1ad","ms":10391,"event":"behavior","page":"inbox","mark":1,"action":"定位消息","item":0,"value":24}
+{"run":"be2ed1ad","ms":10392,"event":"page","page":"chat","mark":1}
+{"run":"be2ed1ad","ms":10436,"event":"semanticRequest","page":"chat","mark":1,"target":"聚焦消息框","actionId":2097152}
+{"run":"be2ed1ad","ms":10438,"event":"behavior","page":"chat","mark":1,"action":"首次编辑"}
+{"run":"be2ed1ad","ms":10443,"event":"semanticRequest","page":"chat","mark":1,"target":"点击发送","actionId":16}
+{"run":"be2ed1ad","ms":10444,"event":"behavior","page":"chat","mark":1,"action":"点击发送"}
+{"run":"be2ed1ad","ms":10444,"event":"behavior","page":"chat","mark":1,"action":"发送字数","item":0,"value":10}
+{"run":"be2ed1ad","ms":10444,"event":"page","page":"chat","mark":1}
+{"run":"be2ed1ad","ms":10480,"event":"behavior","page":"chat","mark":1,"action":"返回"}
+{"run":"be2ed1ad","ms":10481,"event":"page","page":"inbox","mark":1}
+{"run":"be2ed1ad","ms":10487,"event":"behavior","page":"inbox","mark":1,"action":"匹配会话数","value":1}
+{"run":"be2ed1ad","ms":10494,"event":"behavior","page":"inbox","mark":1,"action":"返回"}
+{"run":"be2ed1ad","ms":10496,"event":"page","page":"lab","mark":1}
+{"run":"be2ed1ad","ms":10516,"event":"page","page":"shop","mark":1}
+{"run":"be2ed1ad","ms":11071,"event":"semanticRequest","page":"shop","mark":1,"target":"聚焦搜索框","actionId":2097152}
+{"run":"be2ed1ad","ms":11078,"event":"behavior","page":"shop","mark":1,"action":"首次编辑"}
+{"run":"be2ed1ad","ms":11094,"event":"semanticRequest","page":"shop","mark":1,"target":"搜索","actionId":16}
+{"run":"be2ed1ad","ms":11094,"event":"behavior","page":"shop","mark":1,"action":"搜索"}
+{"run":"be2ed1ad","ms":11094,"event":"behavior","page":"shop","mark":1,"action":"搜索长度","value":3}
+{"run":"be2ed1ad","ms":11100,"event":"page","page":"shop","mark":1}
+{"run":"be2ed1ad","ms":11121,"event":"behavior","page":"shop","mark":1,"action":"匹配商品数","value":1}
+{"run":"be2ed1ad","ms":11143,"event":"semanticRequest","page":"shop","mark":1,"target":"查看商品 · 松塔露营灯","actionId":16}
+{"run":"be2ed1ad","ms":11143,"event":"behavior","page":"shop","mark":1,"action":"查看商品 · 松塔露营灯"}
+{"run":"be2ed1ad","ms":11145,"event":"page","page":"product","mark":1}
+{"run":"be2ed1ad","ms":11182,"event":"semanticRequest","page":"product","mark":1,"target":"加入购物车","actionId":16}
+{"run":"be2ed1ad","ms":11182,"event":"behavior","page":"product","mark":1,"action":"加入购物车"}
+{"run":"be2ed1ad","ms":11182,"event":"behavior","page":"product","mark":1,"action":"购物车数量 · 松塔露营灯","item":1,"value":1}
+{"run":"be2ed1ad","ms":11191,"event":"semanticRequest","page":"product","mark":1,"target":"查看购物车","actionId":16}
+{"run":"be2ed1ad","ms":11192,"event":"behavior","page":"product","mark":1,"action":"查看购物车"}
+{"run":"be2ed1ad","ms":11193,"event":"page","page":"cart","mark":1}
+{"run":"be2ed1ad","ms":11225,"event":"semanticRequest","page":"cart","mark":1,"target":"增加数量","actionId":16}
+{"run":"be2ed1ad","ms":11226,"event":"behavior","page":"cart","mark":1,"action":"增加数量"}
+{"run":"be2ed1ad","ms":11226,"event":"behavior","page":"cart","mark":1,"action":"购物车数量 · 松塔露营灯","item":1,"value":2}
+{"run":"be2ed1ad","ms":11228,"event":"page","page":"cart","mark":1}
+{"run":"be2ed1ad","ms":11259,"event":"semanticRequest","page":"cart","mark":1,"target":"模拟结算","actionId":16}
+{"run":"be2ed1ad","ms":11260,"event":"behavior","page":"cart","mark":1,"action":"模拟结算"}
+{"run":"be2ed1ad","ms":11260,"event":"behavior","page":"cart","mark":1,"action":"模拟结算件数","value":2}
+{"run":"be2ed1ad","ms":11260,"event":"behavior","page":"cart","mark":1,"action":"模拟结算金额","value":178}
+{"run":"be2ed1ad","ms":11262,"event":"page","page":"receipt","mark":1}
+{"run":"be2ed1ad","ms":11296,"event":"semanticRequest","page":"receipt","mark":1,"target":"继续购物","actionId":16}
+{"run":"be2ed1ad","ms":11297,"event":"behavior","page":"receipt","mark":1,"action":"继续购物"}
+{"run":"be2ed1ad","ms":11300,"event":"page","page":"shop","mark":1}
+{"run":"be2ed1ad","ms":11324,"event":"behavior","page":"shop","mark":1,"action":"匹配商品数","value":1}
+{"run":"be2ed1ad","ms":11342,"event":"semanticRequest","page":"shop","mark":1,"target":"查看购物车","actionId":16}
+{"run":"be2ed1ad","ms":11342,"event":"behavior","page":"shop","mark":1,"action":"查看购物车"}
+{"run":"be2ed1ad","ms":11344,"event":"page","page":"cart","mark":1}
+{"run":"c1c4f98c","ms":0,"event":"start","page":"lab","mark":0,"api":36,"density":3.5,"slopPx":28,"holdMs":400}
+{"run":"c1c4f98c","ms":3,"event":"registered","page":"lab","mark":0,"capture":"listening","recordingInitial":"notVisible","services":"listening"}
+{"run":"c1c4f98c","ms":4,"event":"accessibility","page":"lab","mark":0,"reason":"initial","enabled":false,"serviceCount":0,"exploration":false}
+{"run":"c1c4f98c","ms":4,"event":"policies","page":"lab","mark":0,"secure":false,"overlay":false,"accessSensitive":false,"contentSensitive":false}
+{"run":"c1c4f98c","ms":1741,"event":"page","page":"inbox","mark":0}
+{"run":"c1c4f98c","ms":6016,"event":"gesture","page":"inbox","mark":0,"index":1,"kind":"tap","source":4098,"device":"internal","tool":"finger","down":"verified","up":"verified","covered":false,"partial":false,"durationMs":34,"pointers":1,"spanStart":null,"spanEnd":null,"samples":5,"history":1,"x0":436,"y0":796,"x1":436,"y1":796,"pathPx":0,"pressureMin":1.4499999,"pressureMax":2.03,"sizeMin":115,"sizeMax":169,"axes":"n\/a","samePointTaps":1}
+{"run":"c1c4f98c","ms":6032,"event":"behavior","page":"inbox","mark":0,"action":"打开会话 · 周末野餐局 (6)"}
+{"run":"c1c4f98c","ms":6033,"event":"page","page":"chat","mark":0}
+{"run":"c1c4f98c","ms":12967,"event":"gesture","page":"chat","mark":0,"index":1,"kind":"move","source":4098,"device":"internal","tool":"finger","down":"verified","up":"verified","covered":false,"partial":false,"durationMs":2251,"pointers":1,"spanStart":null,"spanEnd":null,"samples":259,"history":128,"x0":644,"y0":470,"x1":620,"y1":1674,"pathPx":1205,"pressureMin":2.48,"pressureMax":6.08,"sizeMin":132,"sizeMax":172,"axes":"varying","samePointTaps":0}
+{"run":"c1c4f98c","ms":12969,"event":"behavior","page":"chat","mark":0,"action":"抬手时滚动位移 px","value":-1176}
+{"run":"c1c4f98c","ms":19538,"event":"behavior","page":"chat","mark":0,"action":"引用消息","item":1,"value":17}
+{"run":"c1c4f98c","ms":19888,"event":"gesture","page":"chat","mark":0,"index":2,"kind":"hold","source":4098,"device":"internal","tool":"finger","down":"verified","up":"verified","covered":false,"partial":false,"durationMs":764,"pointers":1,"spanStart":null,"spanEnd":null,"samples":89,"history":43,"x0":584,"y0":1216,"x1":587,"y1":1215,"pathPx":5,"pressureMin":2.8999999,"pressureMax":7.62,"sizeMin":190,"sizeMax":227,"axes":"n\/a","samePointTaps":0}
+{"run":"c1c4f98c","ms":21023,"event":"gesture","page":"chat","mark":0,"index":3,"kind":"tap","source":4098,"device":"internal","tool":"finger","down":"verified","up":"verified","covered":false,"partial":false,"durationMs":69,"pointers":1,"spanStart":null,"spanEnd":null,"samples":9,"history":3,"x0":274,"y0":2237,"x1":274,"y1":2237,"pathPx":0,"pressureMin":1.65,"pressureMax":4.5099998,"sizeMin":145.5,"sizeMax":181.5,"axes":"n\/a","samePointTaps":1}
+{"run":"c1c4f98c","ms":21026,"event":"behavior","page":"chat","mark":0,"action":"聚焦消息框"}
+{"run":"c1c4f98c","ms":21838,"event":"behavior","page":"chat","mark":0,"action":"首次编辑"}
+{"run":"c1c4f98c","ms":27506,"event":"gesture","page":"chat","mark":0,"index":4,"kind":"tap","source":4098,"device":"internal","tool":"finger","down":"verified","up":"verified","covered":false,"partial":false,"durationMs":35,"pointers":1,"spanStart":null,"spanEnd":null,"samples":4,"history":1,"x0":1120,"y0":1265,"x1":1120,"y1":1265,"pathPx":0,"pressureMin":3.1499999,"pressureMax":3.6399999,"sizeMin":197.5,"sizeMax":232.5,"axes":"n\/a","samePointTaps":1}
+{"run":"c1c4f98c","ms":27512,"event":"behavior","page":"chat","mark":0,"action":"点击发送"}
+{"run":"c1c4f98c","ms":27512,"event":"behavior","page":"chat","mark":0,"action":"发送字数","item":1,"value":9}
+{"run":"c1c4f98c","ms":27516,"event":"page","page":"chat","mark":0}
+{"run":"c1c4f98c","ms":34385,"event":"behavior","page":"chat","mark":0,"action":"返回"}
+{"run":"c1c4f98c","ms":34387,"event":"page","page":"inbox","mark":0}
+{"run":"c1c4f98c","ms":35413,"event":"behavior","page":"inbox","mark":0,"action":"返回"}
+{"run":"c1c4f98c","ms":35415,"event":"page","page":"lab","mark":0}
+{"run":"c1c4f98c","ms":36437,"event":"page","page":"shop","mark":0}
+{"run":"c1c4f98c","ms":37442,"event":"gesture","page":"shop","mark":0,"index":1,"kind":"tap","source":4098,"device":"internal","tool":"finger","down":"verified","up":"verified","covered":false,"partial":false,"durationMs":34,"pointers":1,"spanStart":null,"spanEnd":null,"samples":5,"history":1,"x0":1082,"y0":465,"x1":1082,"y1":465,"pathPx":0,"pressureMin":1.39,"pressureMax":3.3899999,"sizeMin":178,"sizeMax":223,"axes":"n\/a","samePointTaps":1}
+{"run":"c1c4f98c","ms":37447,"event":"behavior","page":"shop","mark":0,"action":"分类 · 出行"}
+{"run":"c1c4f98c","ms":37450,"event":"page","page":"shop","mark":0}
+{"run":"c1c4f98c","ms":38428,"event":"gesture","page":"shop","mark":0,"index":2,"kind":"tap","source":4098,"device":"internal","tool":"finger","down":"verified","up":"verified","covered":false,"partial":false,"durationMs":69,"pointers":1,"spanStart":null,"spanEnd":null,"samples":8,"history":3,"x0":302,"y0":994,"x1":302,"y1":994,"pathPx":0,"pressureMin":1.63,"pressureMax":3.84,"sizeMin":190.5,"sizeMax":230.5,"axes":"n\/a","samePointTaps":1}
+{"run":"c1c4f98c","ms":38434,"event":"behavior","page":"shop","mark":0,"action":"查看商品 · 松塔露营灯"}
+{"run":"c1c4f98c","ms":38437,"event":"page","page":"product","mark":0}
+{"run":"c1c4f98c","ms":39659,"event":"gesture","page":"product","mark":0,"index":1,"kind":"tap","source":4098,"device":"internal","tool":"finger","down":"verified","up":"verified","covered":false,"partial":false,"durationMs":53,"pointers":1,"spanStart":null,"spanEnd":null,"samples":7,"history":2,"x0":315,"y0":2230,"x1":315,"y1":2230,"pathPx":0,"pressureMin":2.09,"pressureMax":4.71,"sizeMin":158.5,"sizeMax":182.5,"axes":"n\/a","samePointTaps":1}
+{"run":"c1c4f98c","ms":39665,"event":"behavior","page":"product","mark":0,"action":"加入购物车"}
+{"run":"c1c4f98c","ms":39666,"event":"behavior","page":"product","mark":0,"action":"购物车数量 · 松塔露营灯","item":1,"value":1}
+{"run":"c1c4f98c","ms":40621,"event":"behavior","page":"product","mark":0,"action":"返回"}
+{"run":"c1c4f98c","ms":40624,"event":"page","page":"shop","mark":0}
+{"run":"c1c4f98c","ms":47946,"event":"gesture","page":"shop","mark":0,"index":1,"kind":"tap","source":4098,"device":"internal","tool":"finger","down":"verified","up":"verified","covered":false,"partial":false,"durationMs":70,"pointers":1,"spanStart":null,"spanEnd":null,"samples":9,"history":3,"x0":932,"y0":982,"x1":932,"y1":982,"pathPx":0,"pressureMin":2.4299998,"pressureMax":3.8999999,"sizeMin":136,"sizeMax":166,"axes":"n\/a","samePointTaps":1}
+{"run":"c1c4f98c","ms":47963,"event":"behavior","page":"shop","mark":0,"action":"查看商品 · 山谷帆布包"}
+{"run":"c1c4f98c","ms":47965,"event":"page","page":"product","mark":0}
+{"run":"c1c4f98c","ms":49125,"event":"gesture","page":"product","mark":0,"index":1,"kind":"tap","source":4098,"device":"internal","tool":"finger","down":"verified","up":"verified","covered":false,"partial":false,"durationMs":86,"pointers":1,"spanStart":null,"spanEnd":null,"samples":11,"history":4,"x0":318,"y0":2247,"x1":318,"y1":2247,"pathPx":0,"pressureMin":1.66,"pressureMax":6.8399997,"sizeMin":159,"sizeMax":206,"axes":"n\/a","samePointTaps":1}
+{"run":"c1c4f98c","ms":49129,"event":"behavior","page":"product","mark":0,"action":"加入购物车"}
+{"run":"c1c4f98c","ms":49129,"event":"behavior","page":"product","mark":0,"action":"购物车数量 · 山谷帆布包","item":4,"value":1}
+{"run":"c1c4f98c","ms":50085,"event":"gesture","page":"product","mark":0,"index":2,"kind":"tap","source":4098,"device":"internal","tool":"finger","down":"verified","up":"verified","covered":false,"partial":false,"durationMs":52,"pointers":1,"spanStart":null,"spanEnd":null,"samples":7,"history":2,"x0":1100,"y0":83,"x1":1100,"y1":83,"pathPx":0,"pressureMin":2.23,"pressureMax":4.49,"sizeMin":178.5,"sizeMax":233.5,"axes":"n\/a","samePointTaps":1}
+{"run":"c1c4f98c","ms":50096,"event":"behavior","page":"product","mark":0,"action":"查看购物车"}
+{"run":"c1c4f98c","ms":50098,"event":"page","page":"cart","mark":0}
+{"run":"c1c4f98c","ms":51192,"event":"gesture","page":"cart","mark":0,"index":1,"kind":"tap","source":4098,"device":"internal","tool":"finger","down":"verified","up":"verified","covered":false,"partial":false,"durationMs":87,"pointers":1,"spanStart":null,"spanEnd":null,"samples":11,"history":4,"x0":1104,"y0":515,"x1":1104,"y1":515,"pathPx":0,"pressureMin":2.23,"pressureMax":3.97,"sizeMin":126,"sizeMax":167,"axes":"n\/a","samePointTaps":1}
+{"run":"c1c4f98c","ms":51196,"event":"behavior","page":"cart","mark":0,"action":"增加数量"}
+{"run":"c1c4f98c","ms":51196,"event":"behavior","page":"cart","mark":0,"action":"购物车数量 · 松塔露营灯","item":1,"value":2}
+{"run":"c1c4f98c","ms":51199,"event":"page","page":"cart","mark":0}
+{"run":"c1c4f98c","ms":57219,"event":"gesture","page":"cart","mark":0,"index":2,"kind":"tap","source":4098,"device":"internal","tool":"finger","down":"verified","up":"verified","covered":false,"partial":false,"durationMs":69,"pointers":1,"spanStart":null,"spanEnd":null,"samples":9,"history":3,"x0":979,"y0":2239,"x1":979,"y1":2239,"pathPx":0,"pressureMin":2.21,"pressureMax":4.77,"sizeMin":162,"sizeMax":191,"axes":"n\/a","samePointTaps":1}
+{"run":"c1c4f98c","ms":57229,"event":"behavior","page":"cart","mark":0,"action":"模拟结算"}
+{"run":"c1c4f98c","ms":57229,"event":"behavior","page":"cart","mark":0,"action":"模拟结算件数","value":3}
+{"run":"c1c4f98c","ms":57229,"event":"behavior","page":"cart","mark":0,"action":"模拟结算金额","value":237}
+{"run":"c1c4f98c","ms":57231,"event":"page","page":"receipt","mark":0}
+{"run":"c1c4f98c","ms":58396,"event":"gesture","page":"receipt","mark":0,"index":1,"kind":"tap","source":4098,"device":"internal","tool":"finger","down":"verified","up":"verified","covered":false,"partial":false,"durationMs":70,"pointers":1,"spanStart":null,"spanEnd":null,"samples":8,"history":3,"x0":1054,"y0":2428,"x1":1054,"y1":2428,"pathPx":0,"pressureMin":2.03,"pressureMax":5.42,"sizeMin":214.5,"sizeMax":239.5,"axes":"n\/a","samePointTaps":1}
+{"run":"c1c4f98c","ms":58400,"event":"behavior","page":"receipt","mark":0,"action":"查看记录"}
+{"run":"c1c4f98c","ms":58403,"event":"page","page":"history","mark":0}
+{"run":"c1c4f98c","ms":66258,"event":"behavior","page":"history","mark":0,"action":"重置模拟"}
+{"run":"c1c4f98c","ms":66258,"event":"behavior","page":"history","mark":0,"action":"返回"}
+{"run":"c1c4f98c","ms":66261,"event":"page","page":"lab","mark":0}
+{"run":"c1c4f98c","ms":67385,"event":"page","page":"inbox","mark":0}
+{"run":"c1c4f98c","ms":69286,"event":"behavior","page":"inbox","mark":0,"action":"返回"}
+{"run":"c1c4f98c","ms":69288,"event":"page","page":"lab","mark":0}
+{"run":"c1c4f98c","ms":70803,"event":"stop","page":"lab","mark":0,"captureCallbacks":0,"recording":"notVisible","recordingCallbacks":0,"nodeInitializations":0,"toolTrue":0,"toolUnknown":0,"semanticClicks":0,"clicks":0}

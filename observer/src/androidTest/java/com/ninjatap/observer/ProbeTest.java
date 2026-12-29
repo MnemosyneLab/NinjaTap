@@ -9,6 +9,8 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 
@@ -21,9 +23,11 @@ public final class ProbeTest extends Instrumentation {
     private ObserverActivity activity;
     private final Bundle results = new Bundle();
     private UiAutomation automation;
+    private boolean scenes;
 
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
+        scenes = arguments != null && "true".equals(arguments.getString("scenes"));
         start();
     }
 
@@ -80,6 +84,7 @@ public final class ProbeTest extends Instrumentation {
             require("present".equals(results.getString("restoredMarker")), "restored marker control");
             runOnMainSync(() -> activity.findViewById(R.id.mark).performClick());
             settle();
+            if (scenes) exerciseScenes();
             code = Activity.RESULT_OK;
         } catch (Throwable failure) {
             results.putString("failure", failure instanceof AssertionError
@@ -90,6 +95,71 @@ public final class ProbeTest extends Instrumentation {
             SystemClock.sleep(400);
             finish(code, results);
         }
+    }
+
+    private void exerciseScenes() {
+        // Use actual controls and semantic actions. Keep assertions on the runner thread.
+        toggle(R.id.chat);
+        enter("聚焦搜索框", "黄色路牌");
+        click("搜索");
+        click("打开会话 · 林小满");
+        expectText("周六 8:45，青石公园西门，找黄色路牌 🚲");
+        enter("聚焦消息框", "模拟收到 NT147");
+        click("点击发送");
+        expectText("模拟收到 NT147");
+        expectText("好呀，收到啦 👌");
+        runOnMainSync(activity.scenes::back);
+        runOnMainSync(activity.scenes::back);
+        toggle(R.id.shop);
+        enter("聚焦搜索框", "露营灯");
+        click("搜索");
+        click("查看商品 · 松塔露营灯");
+        click("加入购物车");
+        click("查看购物车");
+        click("增加数量");
+        expectText("合计  ¥178");
+        click("模拟结算");
+        expectText("✓  模拟下单成功\n\n2 件商品   ¥178");
+        click("继续购物");
+        click("查看购物车");
+        expectText("购物车空空的，去逛逛");
+        results.putString("scenes", "chat+cart ok");
+    }
+
+    private void enter(String tag, String text) {
+        Bundle args = new Bundle();
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+        perform(tag, AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+    }
+
+    private void click(String tag) {
+        perform(tag, AccessibilityNodeInfo.ACTION_CLICK, null);
+    }
+
+    private void perform(String tag, int action, Bundle args) {
+        boolean[] handled = new boolean[1];
+        runOnMainSync(() -> {
+            View target = activity.scenes.findViewWithTag(tag);
+            handled[0] = target != null && target.performAccessibilityAction(action, args);
+        });
+        require(handled[0], "action failed " + tag);
+        waitForIdleSync();
+    }
+
+    private void expectText(String expected) {
+        boolean[] found = new boolean[1];
+        runOnMainSync(() -> found[0] = containsText(activity.scenes, expected));
+        require(found[0], "missing " + expected);
+    }
+
+    private boolean containsText(View view, String expected) {
+        if (view instanceof TextView text) return expected.contentEquals(text.getText());
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                if (containsText(group.getChildAt(i), expected)) return true;
+            }
+        }
+        return false;
     }
 
     private void toggle(int id) {
