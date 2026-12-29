@@ -22,7 +22,7 @@ func TestStepWireFormat(t *testing.T) {
 			want["id"], want["x"], want["y"], want["orientation"] = 0.0, 0.0, 0.0, 0.0
 			want["major"], want["minor"], want["pressure"] = float64(step.Major), float64(step.Minor), float64(step.Pressure)
 		case "sleep":
-			want["ms"] = 17.0
+			want["ms"] = float64(step.MS)
 		case "up":
 			want["id"] = 0.0
 		}
@@ -37,6 +37,28 @@ func TestStepWireFormat(t *testing.T) {
 	}
 }
 
+func TestSubpixelWireFormat(t *testing.T) {
+	steps, _, err := Build(Request{Name: "tap", Points: []Point{{600, 1200}}}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasSubpixel := false
+	for _, step := range steps {
+		if step.Action != "down" && step.Action != "move" {
+			continue
+		}
+		if step.SubX < 0 || step.SubX >= SubpixelScale || step.SubY < 0 || step.SubY >= SubpixelScale {
+			t.Fatalf("subpixel out of range: %+v", step.Contact)
+		}
+		if step.SubX != 0 || step.SubY != 0 {
+			hasSubpixel = true
+		}
+	}
+	if !hasSubpixel {
+		t.Fatal("expected non-zero subpixel offsets on regular tap")
+	}
+}
+
 func TestTapsAreSeparateContactsInOrder(t *testing.T) {
 	points := []Point{{200, 100}, {400, 100}, {600, 100}}
 	steps, _, err := Build(Request{Name: "taps", Points: points}, 0)
@@ -45,8 +67,8 @@ func TestTapsAreSeparateContactsInOrder(t *testing.T) {
 	}
 	for i, p := range points {
 		if i > 0 {
-			if len(steps) == 0 || steps[0].Action != "sleep" || steps[0].MS < 40 || steps[0].MS > 110 {
-				t.Fatalf("missing tap gap before point %d", i)
+			if len(steps) == 0 || steps[0].Action != "sleep" || steps[0].MS < 85 || steps[0].MS > 195 {
+				t.Fatalf("missing tap gap before point %d: %+v", i, steps[0])
 			}
 			steps = steps[1:]
 		}
@@ -58,10 +80,10 @@ func TestTapsAreSeparateContactsInOrder(t *testing.T) {
 		for len(steps) >= 2 && steps[0].Action == "sleep" && steps[1].Action == "move" {
 			steps = steps[2:]
 		}
-		if len(steps) == 0 || steps[0].Action != "up" {
-			t.Fatalf("missing lift after point %d", i)
+		if len(steps) < 2 || steps[0].Action != "sleep" || steps[0].MS < 9 || steps[0].MS > 16 || steps[1].Action != "up" {
+			t.Fatalf("missing pre-lift delay or lift after point %d", i)
 		}
-		steps = steps[1:]
+		steps = steps[2:]
 	}
 	if len(steps) != 0 {
 		t.Fatalf("unexpected %d steps after last tap", len(steps))
@@ -76,6 +98,8 @@ func TestBuildOnEachRotation(t *testing.T) {
 		}
 		corners := []Point{{0, 0}, {w - 1, h - 1}}
 		for _, req := range []Request{
+			{Name: "back"},
+			{Name: "home"},
 			{Name: "tap", Points: corners[:1]},
 			{Name: "tap_exact", Points: corners[1:]},
 			{Name: "taps", Points: slices.Repeat(corners, 16)},
@@ -94,25 +118,33 @@ func TestBuildOnEachRotation(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s rotation %d: %v", req.Name, rotation, err)
 			}
-			if len(steps) < 4 || steps[0].Action != "down" || steps[len(steps)-1].Action != "up" {
+			if len(steps) < 5 || steps[0].Action != "down" || steps[len(steps)-1].Action != "up" {
 				t.Fatalf("%s rotation %d: incomplete gesture", req.Name, rotation)
 			}
 			total := 0
 			for i, s := range steps {
 				switch s.Action {
 				case "down", "move":
-					if s.Contact == nil || s.X < 0 || s.X >= w || s.Y < 0 || s.Y >= h {
+					if s.Contact == nil || s.X < 0 || s.X >= w || s.Y < 0 || s.Y >= h ||
+						s.SubX < 0 || s.SubX >= SubpixelScale || s.SubY < 0 || s.SubY >= SubpixelScale {
 						t.Fatalf("%s rotation %d: invalid contact %+v", req.Name, rotation, s.Contact)
 					}
-					if req.Name == "tap_exact" && s.Point != corners[1] {
-						t.Fatalf("tap_exact drifted to %v", s.Point)
+					if req.Name == "tap_exact" && (s.Point != corners[1] || s.SubX != 0 || s.SubY != 0) {
+						t.Fatalf("tap_exact drifted to %+v", s.Contact)
 					}
 					if s.ID == 1 && (i == 0 || steps[i-1].Contact == nil || s.Point == steps[i-1].Point) {
 						t.Fatalf("invalid pinch pair at step %d", i)
 					}
 				case "sleep":
+					if s.MS <= 0 {
+						t.Fatalf("%s rotation %d: non-positive sleep %d", req.Name, rotation, s.MS)
+					}
 					total += s.MS
 				case "up":
+					// Every up must be preceded by a sleep so it never shares a millisecond with move or another up.
+					if i == 0 || steps[i-1].Action != "sleep" {
+						t.Fatalf("%s rotation %d: up at step %d not preceded by sleep", req.Name, rotation, i)
+					}
 				default:
 					t.Fatalf("unknown action %q", s.Action)
 				}
@@ -130,6 +162,8 @@ func TestBuildRejectsBeforePlayback(t *testing.T) {
 	center := []Point{{632, 1368}}
 	for _, req := range []Request{
 		{Name: "unknown", Points: center},
+		{Name: "back", Points: center},
+		{Name: "home", Points: center},
 		{Name: "tap"},
 		{Name: "tap_exact", Points: []Point{{-1, 0}}},
 		{Name: "taps"},

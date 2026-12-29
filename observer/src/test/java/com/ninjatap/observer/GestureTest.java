@@ -114,7 +114,8 @@ public class GestureTest {
                 "verified", "verified", false, false, 1, "still", -1, false, false, false);
         assertTrue(tapFlags.contains("zero_touch_major"));
         assertTrue(tapFlags.contains("zero_duration_tap"));
-        assertTrue(tapFlags.contains("dup_timestamps:1"));
+        assertEquals(1, adbTap.dtZeroCount);
+        assertFalse(tapFlags.contains("dup_timestamps:1"));
     }
 
     @Test public void curvedSubpixelBellGestureStaysClean() {

@@ -45,6 +45,8 @@ pub struct Contact {
     pub id: i32,
     pub x: i32,
     pub y: i32,
+    pub sub_x: i32,
+    pub sub_y: i32,
     pub down: bool,
     pub pressure: i32,
     pub major: i32,
@@ -56,54 +58,82 @@ pub struct Frame {
     pub events: Vec<[u8; EVENT_SIZE]>,
 }
 
+impl Frame {
+    /// Flatten all input_event records into one contiguous byte buffer so a
+    /// whole touch frame can be submitted in a single write(2) syscall.
+    pub fn as_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(self.events.len() * EVENT_SIZE);
+        for event in &self.events {
+            bytes.extend_from_slice(event);
+        }
+        bytes
+    }
+}
+
 pub struct FrameBuilder {
+    sec: u64,
+    usec: u64,
     events: Vec<[u8; EVENT_SIZE]>,
 }
 
 impl FrameBuilder {
     pub fn new() -> Self {
-        Self { events: Vec::new() }
+        let (sec, usec) = now_timestamp();
+        Self {
+            sec,
+            usec,
+            events: Vec::new(),
+        }
     }
 
     pub fn contact(&mut self, contact: Contact) -> Result<(), AxisOutOfRange> {
-        let (x, y) = position(contact.x, contact.y)?;
+        let (x, y) = position(contact.x, contact.y, contact.sub_x, contact.sub_y)?;
+        let (sec, usec) = (self.sec, self.usec);
         self.events.extend([
-            event(EV_ABS, ABS_MT_TRACKING_ID, contact.id),
-            event(EV_ABS, ABS_MT_POSITION_X, x),
-            event(EV_ABS, ABS_MT_POSITION_Y, y),
-            event(EV_ABS, ABS_MT_PRESSURE, contact.pressure),
-            event(EV_ABS, ABS_MT_TOUCH_MAJOR, contact.major),
-            event(EV_ABS, ABS_MT_TOUCH_MINOR, contact.minor),
-            event(EV_ABS, ABS_MT_ORIENTATION, contact.orientation),
-            event(EV_SYN, SYN_MT_REPORT, 0),
+            event_at(sec, usec, EV_ABS, ABS_MT_TRACKING_ID, contact.id),
+            event_at(sec, usec, EV_ABS, ABS_MT_POSITION_X, x),
+            event_at(sec, usec, EV_ABS, ABS_MT_POSITION_Y, y),
+            event_at(sec, usec, EV_ABS, ABS_MT_PRESSURE, contact.pressure),
+            event_at(sec, usec, EV_ABS, ABS_MT_TOUCH_MAJOR, contact.major),
+            event_at(sec, usec, EV_ABS, ABS_MT_TOUCH_MINOR, contact.minor),
+            event_at(sec, usec, EV_ABS, ABS_MT_ORIENTATION, contact.orientation),
+            event_at(sec, usec, EV_SYN, SYN_MT_REPORT, 0),
         ]);
         Ok(())
     }
 
     pub fn finish(mut self, button_down: bool) -> Frame {
         if button_down {
-            self.events.push(event(EV_KEY, BTN_TOUCH, 1));
+            self.events
+                .push(event_at(self.sec, self.usec, EV_KEY, BTN_TOUCH, 1));
         }
-        self.events.push(event(EV_SYN, SYN_REPORT, 0));
+        self.events
+            .push(event_at(self.sec, self.usec, EV_SYN, SYN_REPORT, 0));
         Frame {
             events: self.events,
         }
     }
 }
 
-pub(crate) fn position(x: i32, y: i32) -> Result<(i32, i32), AxisOutOfRange> {
+pub(crate) fn position(
+    x: i32,
+    y: i32,
+    sub_x: i32,
+    sub_y: i32,
+) -> Result<(i32, i32), AxisOutOfRange> {
     Ok((
-        axis("x", x, device::AXIS_X_MAX)?,
-        axis("y", y, device::AXIS_Y_MAX)?,
+        axis("x", x, sub_x, device::AXIS_X_MAX)?,
+        axis("y", y, sub_y, device::AXIS_Y_MAX)?,
     ))
 }
 
 pub fn lift_frame() -> Frame {
+    let (sec, usec) = now_timestamp();
     Frame {
         events: vec![
-            event(EV_SYN, SYN_MT_REPORT, 0),
-            event(EV_KEY, BTN_TOUCH, 0),
-            event(EV_SYN, SYN_REPORT, 0),
+            event_at(sec, usec, EV_SYN, SYN_MT_REPORT, 0),
+            event_at(sec, usec, EV_KEY, BTN_TOUCH, 0),
+            event_at(sec, usec, EV_SYN, SYN_REPORT, 0),
         ],
     }
 }
@@ -129,9 +159,8 @@ impl Touch {
     }
 
     pub fn write_frame(&mut self, frame: &Frame) -> io::Result<()> {
-        for event in &frame.events {
-            self.file.write_all(event)?;
-        }
+        let bytes = frame.as_bytes();
+        self.file.write_all(&bytes)?;
         self.file.flush()
     }
 
@@ -248,12 +277,13 @@ unsafe fn ioctl(_fd: i32, _request: u64, _arg: *mut u8) -> i32 {
     -1
 }
 
-fn axis(name: &'static str, pixel: i32, max_axis: i32) -> Result<i32, AxisOutOfRange> {
-    if pixel < 0 {
+fn axis(name: &'static str, pixel: i32, sub: i32, max_axis: i32) -> Result<i32, AxisOutOfRange> {
+    if pixel < 0 || !(0..device::SCALE).contains(&sub) {
         return Err(AxisOutOfRange { axis: name, pixel });
     }
     let raw = pixel
         .checked_mul(device::SCALE)
+        .and_then(|base| base.checked_add(sub))
         .ok_or(AxisOutOfRange { axis: name, pixel })?;
     if raw > max_axis {
         return Err(AxisOutOfRange { axis: name, pixel });
@@ -261,19 +291,16 @@ fn axis(name: &'static str, pixel: i32, max_axis: i32) -> Result<i32, AxisOutOfR
     Ok(raw)
 }
 
-fn event(type_: u16, code: u16, value: i32) -> [u8; EVENT_SIZE] {
-    let mut buf = [0u8; EVENT_SIZE];
+fn now_timestamp() -> (u64, u64) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
-    fill_event(
-        &mut buf,
-        now.as_secs(),
-        u64::from(now.subsec_micros()),
-        type_,
-        code,
-        value,
-    );
+    (now.as_secs(), u64::from(now.subsec_micros()))
+}
+
+fn event_at(sec: u64, usec: u64, type_: u16, code: u16, value: i32) -> [u8; EVENT_SIZE] {
+    let mut buf = [0u8; EVENT_SIZE];
+    fill_event(&mut buf, sec, usec, type_, code, value);
     buf
 }
 
@@ -307,12 +334,41 @@ mod tests {
             id: 0,
             x: 632,
             y: 1500,
+            sub_x: 0,
+            sub_y: 0,
             down,
             pressure: 248,
             major: 171,
             minor: 154,
             orientation: -22,
         }
+    }
+
+    #[test]
+    fn subpixel_offsets_and_shared_frame_timestamp() {
+        let mut frame = FrameBuilder::new();
+        frame
+            .contact(Contact {
+                sub_x: 3,
+                sub_y: 5,
+                ..sample(true)
+            })
+            .unwrap();
+        let built = frame.finish(true);
+        assert_eq!(built.as_bytes().len(), built.events.len() * EVENT_SIZE);
+        let first_ts = &built.events[0][0..16];
+        for ev in &built.events {
+            assert_eq!(&ev[0..16], first_ts);
+        }
+        let c = codes(&built);
+        assert_eq!(c[1], (EV_ABS, ABS_MT_POSITION_X, 632 * 8 + 3));
+        assert_eq!(c[2], (EV_ABS, ABS_MT_POSITION_Y, 1500 * 8 + 5));
+        assert!(FrameBuilder::new()
+            .contact(Contact {
+                sub_x: 8,
+                ..sample(true)
+            })
+            .is_err());
     }
 
     fn codes(frame: &Frame) -> Vec<(u16, u16, i32)> {

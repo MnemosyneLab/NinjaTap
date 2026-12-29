@@ -151,8 +151,15 @@ func TestCLIThroughTLS(t *testing.T) {
 				Rotation int
 				Sequence []gesture.Step
 			}
-			if err := json.Unmarshal(body, &payload); err != nil || payload.Rotation != 2 || len(payload.Sequence) == 0 || payload.Sequence[0].X != 500 || payload.Sequence[0].Y != 960 {
+			if err := json.Unmarshal(body, &payload); err != nil || len(payload.Sequence) == 0 {
 				t.Error("invalid gesture", err)
+			}
+			if payload.Rotation == 0 {
+				// Edge-navigation gestures (home/back) use the current /screen rotation.
+				break
+			}
+			if payload.Rotation != 2 || payload.Sequence[0].X != 500 || payload.Sequence[0].Y != 960 {
+				t.Error("invalid gesture", payload.Rotation, payload.Sequence[0])
 			}
 			http.Error(w, `{"status":"rotation_changed"}`, 409)
 			return
