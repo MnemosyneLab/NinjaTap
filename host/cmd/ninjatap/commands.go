@@ -41,6 +41,8 @@ var commands = []command{
 	{"lock", "Lock the phone and turn off its display."},
 	{"unlock", "Wake and unlock using the PIN configured on the phone."},
 	{"read_clipboard", "Print the clipboard text without adding a newline."},
+	{"plan_riyue TEXT | --stdin", "Preview first-candidate keys offline using the local Riyue ZIP."},
+	{"type_riyue BEFORE.png AFTER.png TEXT | --stdin", "Use --rotation 0 and a focused idle Fcitx5 Rime (日) frame. Check AFTER.png before continuing."},
 	{"write_clipboard TEXT | --stdin", "Replace clipboard text. Use --stdin for UTF-8 input or -- before literal flags."},
 	{"pull REMOTE LOCAL", "Download from shared storage to an unused path."},
 	{"push LOCAL REMOTE", "Upload to an unused path in Android shared storage."},
@@ -125,7 +127,22 @@ func parse(c command, args []string, in io.Reader) (session.Request, error) {
 	switch r.Name {
 	case "screenshot":
 		return parseImage(r, args, literal)
-	case "write_clipboard":
+	case "type_riyue":
+		if len(args) != 3 {
+			return r, errors.New("provide BEFORE.png AFTER.png and TEXT or --stdin")
+		}
+		var err error
+		r.Reference, err = readGuard(args[0])
+		if err != nil {
+			return r, err
+		}
+		r.Path, err = filepath.Abs(args[1])
+		if err != nil {
+			return r, err
+		}
+		args = args[2:]
+		fallthrough
+	case "plan_riyue", "write_clipboard":
 		if len(args) != 1 {
 			return r, errors.New("provide TEXT or --stdin")
 		}
@@ -136,7 +153,7 @@ func parse(c command, args []string, in io.Reader) (session.Request, error) {
 				return r, err
 			}
 			if len(data) > 256<<10 {
-				return r, errors.New("clipboard input exceeds 256 KiB")
+				return r, errors.New("text input exceeds 256 KiB")
 			}
 			r.Text = string(data)
 		case !literal && strings.HasPrefix(args[0], "-"):
@@ -145,7 +162,7 @@ func parse(c command, args []string, in io.Reader) (session.Request, error) {
 			r.Text = args[0]
 		}
 		if !utf8.ValidString(r.Text) {
-			return r, errors.New("clipboard input must be UTF-8")
+			return r, errors.New("text input must be UTF-8")
 		}
 	case "push", "pull":
 		if len(args) != 2 {
@@ -289,18 +306,10 @@ func parseImage(r session.Request, args []string, literal bool) (session.Request
 			args = args[1:]
 			switch arg {
 			case "--guard":
-				f, err := os.Open(v)
+				var err error
+				r.Reference, err = readGuard(v)
 				if err != nil {
 					return r, err
-				}
-				const maxPNG = 32 << 20
-				r.Reference, err = io.ReadAll(io.LimitReader(f, maxPNG+1))
-				f.Close()
-				if err != nil {
-					return r, err
-				}
-				if len(r.Reference) == 0 || len(r.Reference) > maxPNG {
-					return r, errors.New("invalid reference PNG size")
 				}
 			case "--target-region":
 				var err error
@@ -373,4 +382,21 @@ func parseImage(r session.Request, args []string, literal bool) (session.Request
 	var err error
 	r.Path, err = filepath.Abs(path)
 	return r, err
+}
+
+func readGuard(v string) ([]byte, error) {
+	f, err := os.Open(v)
+	if err != nil {
+		return nil, err
+	}
+	const maxPNG = 32 << 20
+	raw, err := io.ReadAll(io.LimitReader(f, maxPNG+1))
+	f.Close()
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 || len(raw) > maxPNG {
+		return nil, errors.New("invalid reference PNG size")
+	}
+	return raw, nil
 }

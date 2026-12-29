@@ -50,7 +50,7 @@ func TestStdio(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	want := "back drag flick hold_drag home lock long_press pinch pull push read_clipboard screenshot slow_drag status tap tap_exact taps unlock write_clipboard"
+	want := "back drag flick hold_drag home lock long_press pinch plan_riyue pull push read_clipboard screenshot slow_drag status tap tap_exact taps type_riyue unlock write_clipboard"
 	if strings.Join(names, " ") != want {
 		t.Errorf("tools: %v", names)
 	}
@@ -86,6 +86,8 @@ func TestStdio(t *testing.T) {
 		{"hold_drag", stroke, session.Request{Gesture: gesture.Request{Points: points, MS: 500}}},
 		{"hold_drag", `{"x1":200,"y1":0,"x2":800,"y2":900,"ms":900}`, session.Request{Gesture: gesture.Request{Points: points, MS: 900}}},
 		{"pinch", `{"cx":200,"cy":0,"start_gap":50,"end_gap":80}`, session.Request{Gesture: gesture.Request{Points: points[:1], StartGap: 50, EndGap: 80}}},
+		{"plan_riyue", `{"text":"测试"}`, session.Request{Text: "测试"}},
+		{"type_riyue", `{"text":"测试","guard_frame":"latest"}`, session.Request{Text: "测试", GuardFrame: "latest", Remember: true}},
 		{"write_clipboard", `{"text":"测试\n "}`, session.Request{Text: "测试\n "}},
 		{"push", `{"local_path":"a","remote_path":"b"}`, session.Request{LocalPath: "a", RemotePath: "b"}},
 	} {

@@ -36,3 +36,18 @@ func TestRejectModifiedZip(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestKeyboard(t *testing.T) {
+	for _, keys := range []string{"", strings.Repeat("a", 33), "a1", "a\n"} {
+		if pts, err := Points(keys); err == nil || len(pts) > 0 {
+			t.Fatal(keys, pts)
+		}
+	}
+	pts, err := Points("qwertyuiopasdfghjklzxcvbnm ,.   ")
+	if err != nil || len(pts) != 32 {
+		t.Fatal(pts, err)
+	}
+	if pts[0].X != 63 || pts[10].X != 126 || pts[19].X != 252 || pts[25].Y != 2250 || pts[26].X != 695 || pts[27].X != 253 || pts[28].X != 1011 {
+		t.Fatal(pts)
+	}
+}

@@ -93,7 +93,11 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	if err != nil {
 		return fail(2, fmt.Errorf("%w\nUsage: ninjatap [options] %s", err, spec.usage))
 	}
-	if rotation != nil && !isGesture(req.Name) {
+	if req.Name == "type_riyue" {
+		if rotation == nil || *rotation != 0 {
+			return fail(2, errors.New("type_riyue requires --rotation 0"))
+		}
+	} else if rotation != nil && !isGesture(req.Name) {
 		return fail(2, errors.New("--rotation requires a gesture"))
 	}
 	if (req.TargetRegion != nil || req.TargetText != "") && req.Reference == nil {
@@ -113,6 +117,16 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 		if err := mapPreview(&req.Gesture, *view, *rotation); err != nil {
 			return fail(2, err)
 		}
+	}
+	if req.Name == "plan_riyue" {
+		result, err := session.New(nil).Call(ctx, req)
+		if err != nil {
+			return fail(1, err)
+		}
+		if err = writeResult(out, req.Name, result, *asJSON); err != nil {
+			return fail(1, err)
+		}
+		return 0
 	}
 	if req.Name == "guide" {
 		if err := writeResult(out, req.Name, session.Result{Text: guide}, *asJSON); err != nil {

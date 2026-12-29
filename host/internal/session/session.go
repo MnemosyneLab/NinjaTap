@@ -99,6 +99,8 @@ type Result struct {
 func (s *Session) Call(ctx context.Context, r Request) (Result, error) {
 	var err error
 	switch r.Name {
+	case "plan_riyue", "type_riyue":
+		return s.input(ctx, r)
 	case "status":
 		type statusDetailer interface {
 			StatusDetail(context.Context) (phone.StatusDetail, error)
