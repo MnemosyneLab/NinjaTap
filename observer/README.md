@@ -1,8 +1,18 @@
 # 输入观察室
 
-一个独立的 Android 实验 App，包名 `com.ninjatap.observer`。研究普通应用在**自己的测试页**能看见什么。只使用公开 SDK，不申请 root、联网、存储、无障碍服务或悬浮窗绘制权限。无需安装 NinjaTap 即可运行，不依赖播放器、配对配置或 Rust 构建。
+一个独立的 Android 实验 App，包名 `com.ninjatap.observer`。研究普通应用在**自己的测试页**能看见什么。不申请 root、联网、存储、无障碍服务或悬浮窗绘制权限，不使用系统漏洞；在应用沙箱内结合公开 SDK、非危险安装权限（含 `ACCESS_NETWORK_STATE`）、可访问的私有/反射接口、硬件密钥证明（Key Attestation）、IMU 传感器联动与手势动力学统计来评估风控信号边界。无需安装 NinjaTap 即可运行，不依赖播放器、配对配置或 Rust 构建。
 
-[荣耀 DNY-NX9 实测与误报分析](evidence/README.md) · [原始事件](evidence/events.jsonl) · [仪器测试](src/androidTest/java/com/ninjatap/observer/ProbeTest.java)
+[荣耀 DNY-NX9 实测与误报分析](evidence/README.md) · [原始事件](evidence/events.jsonl) · [增强风控探针样本](evidence/risk-signals.jsonl) · [仪器测试](src/androidTest/java/com/ninjatap/observer/ProbeTest.java)
+
+## 风控探针与深度观测
+
+首页顶部新增「风控探针」入口与「设备与环境探针」摘要卡片，无需 root 与危险权限即可在普通应用沙箱内采集并展示 9 类信号，同时在 `events.jsonl` 中输出 `environment`、`attestation`、`privateApi`、`sandbox`、`displayInfo`、`inputInfo`、`displayChange`、`inputDeviceChange`、`keyEvent`、`focus` 等结构化事件：
+
+- **硬件密钥证明（Key Attestation）**：通过公开 `AndroidKeyStore` 生成临时 EC 密钥并解析 X.509 扩展 `1.3.6.1.4.1.11129.2.1.17`，读取 TEE/StrongBox 签名的 `RootOfTrust`（Bootloader 锁定状态 `deviceLocked`、Verified Boot 状态、安全级别、OS/Patch 版本与根证书链）。
+- **私有接口反射探测（无漏洞、如实回报 `ok`/`blocked`）**：探测 `android.os.SystemProperties`（启动/校验/ADB/USB 属性）、`WindowManagerGlobal.getViewRootNames()`、`View.getViewRootImpl()`、`Display.getDisplayInfo(DisplayInfo)`、`AccessibilityManager` 私有字段/方法、`ServiceManager.checkService`（`input`/`SurfaceFlinger`/`adb` 等）及 `MotionEvent` 隐藏方法（`getDisplayId`/`isTainted`）。
+- **应用沙箱 `/proc` 与路径 `errno` 探测**：读取 `Os.uname()`、`/proc/self/status`（`TracerPid`/`Seccomp`）、`/proc/self/attr/current`（SELinux 上下文）、`/proc/self/maps`（Hook 框架特征与匿名 `rwxp` 段）、`/proc/self/mountinfo`（区分只读 OEM overlay 与带 `upperdir=`/`/data/`/`rw` 的可疑 overlay）、`/proc/net/tcp` 可读性，以及对常见 `su`/`/data/adb` 路径用 `Os.stat` 区分 `exists` / `EACCES` / `ENOENT`。
+- **系统设置、网络、显示与输入设备热插拔**：交叉核验 `Settings.Global/Secure`（ADB、无线 ADB、开发者选项、动画缩放、`AccessibilityManager` 与 `Settings.Secure` 的 `uiAutomationAnomaly` 差异）、供电/USB、VPN/代理、安装来源、`DisplayManager` + `MediaRouter` 虚拟屏与动态监听、`InputManager` 输入设备清单（记录触摸屏声明的轴范围并监听热插拔）、`Choreographer` 帧间隔与 `KeyEvent`/`Focus`/`onFilterTouchEventForSecurity` 监听。
+- **IMU 传感器联动与手势动力学**：前台以 `SENSOR_DELAY_GAME` 环形缓冲线性加速度、陀螺仪和重力倾角，为每次触摸计算触控窗口内的物理微震（`still`/`micro`/`active` 与 `gyroPeak`/`accelPeak`/`tiltDeg`）。同步扩展 `MotionEvent` 采集：轨迹直线度 `straightness` 与最大垂直偏离 `maxDevPx`、亚像素坐标占比 `subpixelRatio`、压力曲线形态 `pressureCurve`（`bell`/`flat`/`rise`/`fall`/`single`/`zero`）、接触椭圆长短轴 `touchMajor`/`touchMinor`、采样间隔均值/标准差/同毫秒重复计数 `dtZero`、事件投递延迟 `lagDownMs`/`lagUpMs`、相邻手势间隔 `interGapMs`，以及 `VerifiedMotionEvent` 字段交叉比对。
 
 ## 聊天与购物演练
 
@@ -45,13 +55,14 @@ adb -d shell am start -W -a android.intent.action.MAIN -c android.intent.categor
 
 App 在私有目录异步写入 JSON Lines，约 256 KiB 轮换一次，只保留当前和上一份。新版事件带有页面 `page` 和组号 `mark`。靶面坐标相对靶面，场景坐标相对场景容器。报告按会话、组号和页面汇总。旧版无页面字段的样本按靶面处理。
 
-- `page` 表示进入或重新渲染场景。页面名包括 lab、inbox、chat、shop、product、cart、receipt、history。
+- `page` 表示进入或重新渲染场景。页面名包括 lab、inbox、chat、shop、product、cart、receipt、probes、history。
 - `behavior` 包含操作名和可选的对象编号 `item`、数值 `value`。反映会话及商品选择、抬手时滚动位移、引用消息位置、聚焦、每次创建输入框后的首次编辑、菜单粘贴、搜索及发送字数、购物车变化和结算结果。编号从 0 开始，长度按 Unicode 码点。位移不含后续惯性。快捷填充也可产生编辑事件。没有写入输入正文、搜索词、剪贴板或设备标识。
 - `semanticRequest` 记录所观察控件的语义请求及动作编号，与实际业务结果分开。首页点击计数仅指靶面，语义点击请求还包含模拟控件。键盘内部操作和其他 App 的事件不在采样范围。
 
 ```bash
 # 离线复核本仓库样本，Python 3.9+，仅标准库
 python3 observer/report.py observer/evidence/events.jsonl
+python3 observer/report.py observer/evidence/risk-signals.jsonl
 
 # 自己复测时，最后点一次「下一组」，等写入完成
 umask 077

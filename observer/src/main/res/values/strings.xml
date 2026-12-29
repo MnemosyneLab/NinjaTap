@@ -11,5 +11,7 @@
     <string name="policy_hint">开关只用于本页。是否实际受阻需在采集端核对。</string>
     <string name="chat">聊天</string>
     <string name="shop">购物</string>
+    <string name="probes">风控探针</string>
     <string name="history">行为记录</string>
+    <string name="risk_section">设备与环境探针</string>
 </resources>

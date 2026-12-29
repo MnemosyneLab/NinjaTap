@@ -84,6 +84,27 @@ public final class ProbeTest extends Instrumentation {
             require("present".equals(results.getString("restoredMarker")), "restored marker control");
             runOnMainSync(() -> activity.findViewById(R.id.mark).performClick());
             settle();
+            // Refresh environment probe while UiAutomation is active so cross-checks capture it.
+            runOnMainSync(() -> activity.refreshEnvironmentProbe("probeTest"));
+            for (int i = 0; i < 20; i++) {
+                EnvironmentProbe.Report r = activity.envReport;
+                if (r != null && !"pending".equals(r.attestation.status)) break;
+                SystemClock.sleep(150);
+            }
+            EnvironmentProbe.Report rep = activity.envReport;
+            require(rep != null, "missing envReport");
+            results.putString("attestationStatus", rep.attestation.status);
+            results.putString("deviceLocked", String.valueOf(rep.attestation.deviceLocked));
+            results.putString("verifiedBootState", rep.attestation.verifiedBootState);
+            results.putString("sysPropsStatus", String.valueOf(rep.systemProps.get("_status")));
+            results.putString("viewRootStatus", String.valueOf(rep.viewRoot.get("status")));
+            results.putBoolean("uiAutomationAnomaly", Boolean.TRUE.equals(rep.accessibility.get("uiAutomationAnomaly")));
+            results.putInt("findingCount", rep.findings.size());
+            results.putString("findings", String.join(",", rep.findings));
+            toggle(R.id.probes);
+            expectText("1. 命中风险标签 (" + rep.findings.size() + ")");
+            runOnMainSync(activity.scenes::back);
+            settle();
             if (scenes) exerciseScenes();
             code = Activity.RESULT_OK;
         } catch (Throwable failure) {

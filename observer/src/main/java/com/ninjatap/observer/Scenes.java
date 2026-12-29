@@ -17,6 +17,8 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.util.Map;
+
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 
@@ -172,6 +174,102 @@ final class Scenes extends LinearLayout {
             event.setPadding(dp(12), dp(10), dp(12), dp(10));
             list.addView(event, spaced(0, 0, 8));
         }
+    }
+
+    void probes() {
+        TextView refresh = button("刷新探针", 0xff006d62, 0);
+        action(refresh, "刷新探针", () -> {
+            owner.refreshEnvironmentProbe("manual");
+            renderProbes();
+        });
+        screen("probes", "风控探针", 0xfff3f6f7, this::home, refresh);
+        renderProbes();
+    }
+
+    private void renderProbes() {
+        while (body.getChildCount() > 1) body.removeViewAt(1);
+        LinearLayout list = scroll(body);
+        list.setPadding(dp(14), dp(6), dp(14), dp(16));
+        EnvironmentProbe.Report r = owner.envReport;
+        if (r == null) {
+            list.addView(label("正在采集环境信号…", 15, MUTED));
+            return;
+        }
+        probeCard(list, "1. 命中风险标签 (" + r.findings.size() + ")",
+                r.findings.isEmpty() ? "无触发项（仅代表当前已探测通道）" : String.join("\n", r.findings),
+                r.findings.isEmpty() ? 0xff13653b : 0xff8d2720);
+
+        KeyAttestation.Result a = r.attestation;
+        probeCard(list, "2. 硬件密钥证明 (TEE / StrongBox)",
+                "状态: " + a.status + "   链长: " + a.chainLength
+                        + "\n证明级别: " + a.attestationLevel + "   Keymaster: " + a.keymasterLevel
+                        + "\nBootloader 锁定: " + a.deviceLocked
+                        + "\nVerified Boot: " + a.verifiedBootState
+                        + "\nOS / Patch: " + a.osVersion + " / " + a.osPatchLevel
+                        + (a.rootSubject.isEmpty() ? "" : "\n根证书: " + a.rootSubject)
+                        + (a.error.isEmpty() ? "" : "\n错误: " + a.error), INK);
+
+        probeCard(list, "3. 私有接口 · SystemProperties", formatMap(r.systemProps), INK);
+        probeCard(list, "4. 私有接口 · Framework / Binder",
+                "WindowManagerGlobal: " + formatMap(r.windowRoots)
+                        + "\n\nViewRootImpl: " + formatMap(r.viewRoot)
+                        + "\n\nAccessibilityManager 私有状态: " + formatMap(r.accessPrivate)
+                        + "\n\nServiceManager Binder 可见性: " + formatMap(r.binderServices), INK);
+        probeCard(list, "5. 沙箱 /proc 与路径 errno 探测", formatMap(r.sandbox), INK);
+        probeCard(list, "6. 系统设置 / USB / 网络 / 安装来源",
+                "Settings:\n" + formatMap(r.settings)
+                        + "\n\n供电/USB:\n" + formatMap(r.battery)
+                        + "\n\n网络/代理/VPN:\n" + formatMap(r.network)
+                        + "\n\n安装来源:\n" + formatMap(r.installer), INK);
+        probeCard(list, "7. 无障碍深度核验 (Manager vs Settings)", formatMap(r.accessibility), INK);
+
+        StringBuilder disp = new StringBuilder();
+        for (Map<String, Object> d : r.displays) {
+            if (disp.length() > 0) disp.append("\n\n");
+            disp.append(formatMap(d));
+        }
+        disp.append("\n\nMediaRouter:\n").append(formatMap(r.mediaRoute));
+        probeCard(list, "8. 显示设备与虚拟屏 (" + r.displays.size() + " · 虚拟 " + r.virtualDisplayCount + ")",
+                disp.toString(), INK);
+
+        StringBuilder devs = new StringBuilder();
+        for (Map<String, Object> d : r.inputDevices) {
+            if (devs.length() > 0) devs.append("\n\n");
+            devs.append(formatMap(d));
+        }
+        devs.append("\n\nIMU 实时: ").append(owner.sensors != null ? owner.sensors.liveSummary() : "-")
+                .append("\nChoreographer 帧均耗时: ").append(owner.signals.avgFrameMs())
+                .append(" ms (掉帧 ").append(owner.signals.jankFrames)
+                .append("/").append(owner.signals.frameCount).append(")");
+        probeCard(list, "9. 输入设备清单 (" + r.inputDevices.size() + " · 虚拟 " + r.virtualInputCount + ")",
+                devs.toString(), INK);
+    }
+
+    void refreshProbesIfVisible() {
+        if (getVisibility() == VISIBLE && records == null && "probes".equals(page)) {
+            renderProbes();
+        }
+    }
+
+    private void probeCard(LinearLayout list, String title, String content, int color) {
+        LinearLayout card = column();
+        card.setBackground(round(WHITE, 12));
+        card.setPadding(dp(12), dp(10), dp(12), dp(10));
+        card.addView(bold(title, 15, 0xff103338));
+        TextView text = label(content, 13, color);
+        text.setPadding(0, dp(6), 0, 0);
+        card.addView(text);
+        list.addView(card, spaced(0, 0, 10));
+    }
+
+    private static String formatMap(Map<String, ?> map) {
+        if (map == null || map.isEmpty()) return "-";
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, ?> entry : map.entrySet()) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(entry.getKey()).append(" = ").append(entry.getValue());
+        }
+        return sb.toString();
     }
 
     void behavior(String action, int value) {

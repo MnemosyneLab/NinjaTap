@@ -23,6 +23,8 @@
                     android:backgroundTint="#D2F4DF" android:textColor="#13653B"/>
                 <Button android:id="@+id/shop" style="@style/Shortcut" android:text="@string/shop"
                     android:backgroundTint="#FFE3CC" android:textColor="#A03900"/>
+                <Button android:id="@+id/probes" style="@style/Shortcut" android:text="@string/probes"
+                    android:backgroundTint="#F6DFDD" android:textColor="#8D2720"/>
                 <Button android:id="@+id/history" style="@style/Shortcut" android:text="@string/history"
                     android:backgroundTint="#DFE9ED" android:textColor="#214453"/>
             </LinearLayout>
@@ -31,6 +33,10 @@
                 android:layout_height="190dp" android:layout_marginVertical="6dp" />
             <TextView android:id="@+id/result" style="@style/Headline" android:layout_marginTop="8dp"/>
             <TextView android:id="@+id/detail" style="@style/Caption" android:minLines="3" />
+            <View style="@style/Divider" />
+            <TextView style="@style/Headline" android:text="@string/risk_section" />
+            <TextView android:id="@+id/riskSummary" style="@style/Caption" />
+            <TextView android:id="@+id/imuSummary" style="@style/Caption" />
             <View style="@style/Divider" />
             <TextView style="@style/Headline" android:text="@string/access" />
             <TextView android:id="@+id/environment" style="@style/Caption"/>

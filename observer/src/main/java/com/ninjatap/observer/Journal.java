@@ -42,16 +42,23 @@ final class Journal {
         for (int i = 0; i < fields.length; i += 2) row.put((String) fields[i], fields[i + 1]);
         String summary = switch (type) {
             case "gesture" -> row.get("kind") + " · " + row.get("durationMs") + " ms · "
-                    + row.get("device") + "\n核验 ↓ " + row.get("down") + "   ↑ " + row.get("up")
-                    + ((int) row.get("samePointTaps") >= 4 ? "  同点连击" : "")
-                    + ("constant".equals(row.get("axes")) ? "  恒定接触轴" : "")
-                    + (Boolean.TRUE.equals(row.get("covered")) || Boolean.TRUE.equals(row.get("partial"))
-                    ? "  遮挡" : "");
+                    + row.get("device") + " · IMU " + row.get("imuState")
+                    + "\n核验 ↓ " + row.get("down") + "   ↑ " + row.get("up")
+                    + (row.get("anomalies") != null && !String.valueOf(row.get("anomalies")).isEmpty()
+                    ? "\n标记: " + row.get("anomalies") : "");
             case "behavior" -> row.get("action") + (row.containsKey("value")
                     ? "  ·  " + row.get("value") : "");
             case "semanticRequest" -> "语义请求 · " + row.get("target") + "  #" + row.get("actionId");
             case "capture" -> "系统截屏回调";
             case "recording" -> "录屏状态 · " + row.get("state");
+            case "environment" -> "环境探针 · 风险项 " + row.get("findingCount")
+                    + (row.get("findings") != null && !String.valueOf(row.get("findings")).isEmpty()
+                    ? "\n" + row.get("findings") : "");
+            case "attestation" -> "硬件密钥证明 · " + row.get("status")
+                    + " · locked=" + row.get("deviceLocked") + " · " + row.get("verifiedBootState");
+            case "displayChange" -> "显示变更 · " + row.get("op") + " #" + row.get("displayId") + " " + row.get("name");
+            case "inputDeviceChange" -> "输入设备变更 · " + row.get("op") + " #" + row.get("deviceId") + " " + row.get("name");
+            case "keyEvent" -> "按键 · " + row.get("keyCode") + " · " + row.get("device") + " · " + row.get("verified");
             case "mark" -> "下一组";
             case "page" -> "进入页面";
             case "start" -> "开始观测";
@@ -66,6 +73,7 @@ final class Journal {
                 case "product" -> "商品详情";
                 case "cart" -> "购物车";
                 case "receipt" -> "模拟订单";
+                case "probes" -> "风控探针";
                 default -> page;
             };
             recent.addFirst(row.get("ms") + " ms   ·   " + title + "   ·   组 " + group + "\n" + summary);

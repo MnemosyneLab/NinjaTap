@@ -70,6 +70,16 @@ public final class ProbePad extends View {
         return super.performClick();
     }
 
+    @Override public boolean onFilterTouchEventForSecurity(MotionEvent event) {
+        int flags = event.getFlags();
+        if ((flags & MotionEvent.FLAG_WINDOW_IS_OBSCURED) != 0
+                || (android.os.Build.VERSION.SDK_INT >= 29
+                && (flags & MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0)) {
+            if (owner.signals != null) owner.signals.recordSecurityFilter(flags);
+        }
+        return super.onFilterTouchEventForSecurity(event);
+    }
+
     @Override public boolean onTouchEvent(MotionEvent e) {
         int action = e.getActionMasked();
         Gesture g = recorder.accept(e, mark);
