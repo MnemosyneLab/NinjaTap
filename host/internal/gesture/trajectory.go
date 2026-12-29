@@ -18,8 +18,9 @@ func (s sampler) draw(lo, hi int) int            { return lo + s.IntN(hi-lo+1) }
 func (s sampler) uniform(lo, hi float64) float64 { return lo + (hi-lo)*s.Float64() }
 func (s sampler) sign() float64                  { return float64(2*s.IntN(2) - 1) }
 func round(f float64) int                        { return int(math.RoundToEven(f)) }
-func (s sampler) activeWait() int                { return s.draw(14, 19) }
-func (s sampler) holdWait() int                  { return s.draw(45, 95) }
+func (s sampler) activeWait() int                { return s.draw(6, 9) }
+func (s sampler) tapWait() int                   { return s.draw(11, 18) }
+func (s sampler) holdWait() int                  { return s.draw(16, 32) }
 
 func toRaw(x, y float64) (int, int) {
 	return round(x * SubpixelScale), round(y * SubpixelScale)
@@ -36,9 +37,14 @@ func splitRaw(rx, ry int, size Point) (Point, int, int) {
 	return Point{X: rx / SubpixelScale, Y: ry / SubpixelScale}, rx % SubpixelScale, ry % SubpixelScale
 }
 
-func (s sampler) frames(ms, jitter, minimum int) int {
+func (s sampler) activeFrames(ms, jitter, minimum int) int {
 	drawn := ms + s.draw(-jitter, jitter)
-	return max(minimum, round(float64(drawn)/frameMS))
+	return max(minimum, round(float64(drawn)/activeStepMS))
+}
+
+func (s sampler) tapFrames(ms, jitter, minimum int) int {
+	drawn := ms + s.draw(-jitter, jitter)
+	return max(minimum, round(float64(drawn)/tapStepMS))
 }
 
 // pace inverts the time axis of a cubic Bézier to sample at equal time
@@ -81,57 +87,73 @@ func (s sampler) drift(start Point, distance, offset float64) arc {
 }
 
 func (s sampler) exactTap(p Point) []samplePoint {
-	n := s.frames(60, 25, 2) + 1
+	n := s.tapFrames(68, 22, 3) + 1
 	rx, ry := p.X*SubpixelScale, p.Y*SubpixelScale
 	path := make([]samplePoint, n)
 	path[0] = samplePoint{rx: rx, ry: ry}
 	for i := 1; i < n; i++ {
-		path[i] = samplePoint{rx: rx, ry: ry, waitMS: s.activeWait()}
+		path[i] = samplePoint{rx: rx, ry: ry, waitMS: s.tapWait()}
 	}
 	return path
 }
 
-// tapPath adds subpixel landing offsets and tiny finger-pad micro-drift (< 1.5 px)
-// so taps match real 1/8-px touchscreen readings while staying well inside touch slop.
+// tapPath matches the measured DNY-NX9 human tap baseline: 1/8-px subpixel
+// landing coordinates with ~85% static contacts (pathPx = 0) and ~15% gentle
+// unidirectional micro-slip (1–3 px) rather than random zig-zag jitter.
 func (s sampler) tapPath(p Point, size Point) []samplePoint {
-	n := s.frames(60, 25, 2) + 1
-	rx, ry := clampRaw(p.X*SubpixelScale+s.draw(1, SubpixelScale-1), p.Y*SubpixelScale+s.draw(1, SubpixelScale-1), size)
+	n := s.tapFrames(72, 24, 3) + 1
+	rx0, ry0 := clampRaw(p.X*SubpixelScale+s.draw(1, SubpixelScale-1), p.Y*SubpixelScale+s.draw(1, SubpixelScale-1), size)
 	path := make([]samplePoint, n)
-	path[0] = samplePoint{rx: rx, ry: ry}
+	path[0] = samplePoint{rx: rx0, ry: ry0}
+	slip := s.IntN(100) < 15
+	var slipX, slipY float64
+	if slip {
+		ang := s.Float64() * 2 * math.Pi
+		dist := s.uniform(8, 22) // 1.0–2.75 px in raw units
+		slipX = dist * math.Cos(ang)
+		slipY = dist * math.Sin(ang)
+	}
 	for i := 1; i < n; i++ {
-		rx, ry = clampRaw(rx+s.draw(-2, 2), ry+s.draw(-2, 2), size)
-		path[i] = samplePoint{rx: rx, ry: ry, waitMS: s.activeWait()}
+		rx, ry := rx0, ry0
+		if slip {
+			t := float64(i) / float64(n-1)
+			rx, ry = clampRaw(rx0+round(slipX*t), ry0+round(slipY*t), size)
+		}
+		path[i] = samplePoint{rx: rx, ry: ry, waitMS: s.tapWait()}
 	}
 	return path
 }
 
-// hold matches DNY-NX9's measured behavior: active landing frames followed by
-// sparse stationary reports (45–95 ms) while the finger remains still.
+// hold matches DNY-NX9's measured human hold profile (~14–30 ms sparse reporting
+// while stationary, with ~120–140 Hz landing).
 func (s sampler) hold(start Point, ms int, size Point) []samplePoint {
-	target := max(35, ms+s.draw(-max(25, round(.08*float64(ms))), max(25, round(.08*float64(ms)))))
-	// Respect play.rs 15000 ms cap even when combined with hold_drag travel.
+	jitter := max(25, round(.08*float64(ms)))
+	target := max(35, ms+s.draw(-jitter, jitter))
 	if target > ms+800 {
 		target = ms + 800
 	}
-	curve := s.drift(start, s.uniform(2, 4), s.uniform(.5, 2))
+	curve := s.drift(start, s.uniform(2, 4.5), s.uniform(.5, 2))
 	waits := []int{0}
 	elapsed := 0
-	// Two quick landing steps while the finger settles onto the glass.
-	for step := 0; step < 2 && elapsed+18 < target; step++ {
+	// Two active landing frames while finger settles.
+	for step := 0; step < 2 && elapsed+10 < target; step++ {
 		w := s.activeWait()
 		waits = append(waits, w)
 		elapsed += w
 	}
-	// Sparse interior stationary frames.
+	// Stationary hold reporting (~16–32 ms, slightly sparser on multi-second holds
+	// to keep 10 s holds compact well inside the 256 KiB HTTP body limit).
+	maxStep := 32
+	if ms > 3000 {
+		maxStep = 50
+	}
 	for elapsed < target {
 		rem := target - elapsed
 		var w int
-		if rem <= 24 {
-			w = max(10, rem)
-		} else if rem <= 60 {
-			w = max(14, rem/2)
+		if rem <= 22 {
+			w = max(8, rem)
 		} else {
-			w = min(rem-16, s.holdWait())
+			w = min(rem-8, s.draw(16, maxStep))
 		}
 		waits = append(waits, w)
 		elapsed += w
@@ -164,6 +186,53 @@ func (s sampler) hold(start Point, ms int, size Point) []samplePoint {
 	return path
 }
 
+func (s sampler) backSwipe(size Point) []samplePoint {
+	fromLeft := s.IntN(2) == 0
+	y0 := s.draw(size.Y*42/100, size.Y*72/100)
+	y1 := min(size.Y-80, max(80, y0+s.draw(-45, 45)))
+	span := s.draw(250, min(390, size.X/2))
+	var start, end Point
+	if fromLeft {
+		start = Point{X: s.draw(1, 5), Y: y0}
+		end = Point{X: min(size.X-1, start.X+span), Y: y1}
+	} else {
+		start = Point{X: size.X - 1 - s.draw(1, 5), Y: y0}
+		end = Point{X: max(0, start.X-span), Y: y1}
+	}
+	return s.edgeSwipe(start, end, size, 165, 30)
+}
+
+func (s sampler) homeSwipe(size Point) []samplePoint {
+	x0 := s.draw(size.X*38/100, size.X*62/100)
+	x1 := min(size.X-80, max(80, x0+s.draw(-45, 45)))
+	start := Point{X: x0, Y: size.Y - 1 - s.draw(1, 4)}
+	lift := s.draw(460, min(680, size.Y*45/100))
+	end := Point{X: x1, Y: max(0, start.Y-lift)}
+	return s.edgeSwipe(start, end, size, 155, 25)
+}
+
+func (s sampler) edgeSwipe(start, end Point, size Point, ms, jitter int) []samplePoint {
+	dx, dy := float64(end.X-start.X), float64(end.Y-start.Y)
+	length := max(1, math.Hypot(dx, dy))
+	count := s.activeFrames(ms, jitter, 14)
+	offset := min(float64(s.draw(6, 22)), length/5)
+	curve := bow(start, dx, dy, offset*s.sign())
+	power := s.uniform(1.6, 2.4)
+	coast := s.uniform(.18, .35)
+	progress := func(t float64) float64 { return (1-coast)*math.Pow(t, power) + coast*t }
+
+	path := make([]samplePoint, 0, count+1)
+	rx0, ry0 := clampRaw(start.X*SubpixelScale+s.draw(0, SubpixelScale-1), start.Y*SubpixelScale+s.draw(0, SubpixelScale-1), size)
+	path = append(path, samplePoint{rx: rx0, ry: ry0})
+	for i := 1; i <= count; i++ {
+		fx, fy := curve(progress(float64(i) / float64(count)))
+		rx, ry := toRaw(fx, fy)
+		rx, ry = clampRaw(rx, ry, size)
+		path = append(path, samplePoint{rx: rx, ry: ry, waitMS: s.activeWait()})
+	}
+	return path
+}
+
 func (s sampler) stroke(req Request, size Point) []samplePoint {
 	start, end := req.Points[0], req.Points[1]
 	var path []samplePoint
@@ -182,30 +251,30 @@ func (s sampler) stroke(req Request, size Point) []samplePoint {
 
 	switch req.Name {
 	case "drag":
-		count = s.frames(800, 8*frameMS, 8)
-		settleMS = 500 + s.draw(-100, 100)
+		count = s.activeFrames(760, 120, 18)
+		settleMS = 460 + s.draw(-90, 90)
 		progress = s.brake()
 	case "hold_drag":
-		travel := round(min(1600, max(280, length/.55)))
-		count = s.frames(travel, 50, 8)
+		travel := round(min(1500, max(280, length/.55)))
+		count = s.activeFrames(travel, 60, 18)
 		settleMS = 100 + s.draw(-30, 30)
 		progress = s.brake()
 		maxBow = 16
 	case "slow_drag":
 		// Leave the final sample moving at roughly 80–150 px/s by
 		// blending a linear term with an ease-out curve.
-		lastPX := s.uniform(80, 150) * frameMS / 1000
-		count = min(130, max(12, round(s.uniform(.14, .28)*length/lastPX)))
+		lastPX := s.uniform(80, 150) * activeStepMS / 1000
+		count = min(240, max(16, round(s.uniform(.14, .28)*length/lastPX)))
 		slope := min(.85, max(.05, lastPX*float64(count)/length))
 		power := s.uniform(1.8, 2.6)
 		progress = func(t float64) float64 {
 			return (1-slope)*(1-math.Pow(1-t, power)) + slope*t
 		}
 	case "flick":
-		count = s.frames(250, 30, 10)
-		power, coast := s.uniform(2.7, 3.3), s.uniform(.02, .045)
+		count = s.activeFrames(175, 45, 14)
+		power, coast := s.uniform(2.3, 3.0), s.uniform(.05, .12)
 		progress = func(t float64) float64 { return (1-coast)*math.Pow(t, power) + coast*t }
-		minBow, maxBow = 4, 16
+		minBow, maxBow = 4, 18
 	}
 	// For very short strokes the usual bow could exceed the drag distance.
 	offset := min(float64(s.draw(minBow, maxBow)), length/4)
@@ -231,13 +300,12 @@ func (s sampler) stroke(req Request, size Point) []samplePoint {
 	elapsed := 0
 	for elapsed < settleMS {
 		rem := settleMS - elapsed
-		w := s.draw(42, 85)
-		if rem <= 50 {
-			w = max(14, rem)
+		w := s.holdWait()
+		if rem <= 24 {
+			w = max(10, rem)
 		} else if w > rem {
 			w = rem
 		}
-		// Keep pixel coordinate at end while allowing subtle 1/8-px subpixel settle on interior frames.
 		rx, ry := endRX, endRY
 		if elapsed+w < settleMS {
 			rx, ry = clampRaw(endRX+s.draw(0, 2), endRY+s.draw(0, 2), size)
@@ -252,10 +320,10 @@ func (s sampler) stroke(req Request, size Point) []samplePoint {
 	return path
 }
 
-// pinch keeps both fingers in the same frame. Reject out-of-bounds arcs
-// instead of clipping a finger and silently changing the requested gap.
+// pinch keeps both fingers in the same frame at ~133 Hz active cadence.
+// Reject out-of-bounds arcs instead of clipping a finger and silently changing the requested gap.
 func (s sampler) pinch(center Point, from, to int, size Point) ([]samplePoint, []samplePoint) {
-	n := 36 + s.draw(-8, 8)
+	n := s.activeFrames(520, 110, 28)
 	left, right := make([]samplePoint, n+1), make([]samplePoint, n+1)
 	progress := pace(s.uniform(.2, .45), s.uniform(0, .08), s.uniform(.55, .85), s.uniform(.62, .88))
 	for attempt := 0; attempt <= 8; attempt++ {
@@ -264,8 +332,6 @@ func (s sampler) pinch(center Point, from, to int, size Point) ([]samplePoint, [
 		curve := s.drift(center, s.uniform(15, 60), s.uniform(8, 30))
 		lbow, rbow := s.uniform(4, 24)*s.sign(), s.uniform(4, 24)*s.sign()
 		if attempt == 8 {
-			// Near an edge, random angles can all miss even when the
-			// gesture fits. Use the longest centered chord as a fallback.
 			x := min(center.X, size.X-1-center.X)
 			y := min(center.Y, size.Y-1-center.Y)
 			angle = math.Atan2(float64(y), float64(x))
@@ -293,7 +359,6 @@ func (s sampler) pinch(center Point, from, to int, size Point) ([]samplePoint, [
 			ap, _, _ := splitRaw(arx, ary, size)
 			bp, _, _ := splitRaw(brx, bry, size)
 			if ap == bp {
-				// A one-pixel gap can round both contacts to the same integer pixel.
 				if math.Abs(cos) >= math.Abs(sin) {
 					step := SubpixelScale
 					if cos < 0 {

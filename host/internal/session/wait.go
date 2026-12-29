@@ -133,9 +133,6 @@ func (s *Session) action(ctx context.Context, r Request) (Result, error) {
 func (s *Session) perform(ctx context.Context, r Request) error {
 	// Any attempted input invalidates the previous view, including when delivery is ambiguous.
 	s.reference = reference{}
-	if r.Name == "back" || r.Name == "home" {
-		return s.phone.Key(ctx, r.Name)
-	}
 	return s.play(ctx, r)
 }
 

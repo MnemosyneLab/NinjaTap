@@ -80,7 +80,7 @@ func TestTapsAreSeparateContactsInOrder(t *testing.T) {
 		for len(steps) >= 2 && steps[0].Action == "sleep" && steps[1].Action == "move" {
 			steps = steps[2:]
 		}
-		if len(steps) < 2 || steps[0].Action != "sleep" || steps[0].MS < 9 || steps[0].MS > 17 || steps[1].Action != "up" {
+		if len(steps) < 2 || steps[0].Action != "sleep" || steps[0].MS < 9 || steps[0].MS > 16 || steps[1].Action != "up" {
 			t.Fatalf("missing pre-lift delay or lift after point %d", i)
 		}
 		steps = steps[2:]
@@ -98,6 +98,8 @@ func TestBuildOnEachRotation(t *testing.T) {
 		}
 		corners := []Point{{0, 0}, {w - 1, h - 1}}
 		for _, req := range []Request{
+			{Name: "back"},
+			{Name: "home"},
 			{Name: "tap", Points: corners[:1]},
 			{Name: "tap_exact", Points: corners[1:]},
 			{Name: "taps", Points: slices.Repeat(corners, 16)},
@@ -160,6 +162,8 @@ func TestBuildRejectsBeforePlayback(t *testing.T) {
 	center := []Point{{632, 1368}}
 	for _, req := range []Request{
 		{Name: "unknown", Points: center},
+		{Name: "back", Points: center},
+		{Name: "home", Points: center},
 		{Name: "tap"},
 		{Name: "tap_exact", Points: []Point{{-1, 0}}},
 		{Name: "taps"},

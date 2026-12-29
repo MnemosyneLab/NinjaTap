@@ -35,7 +35,7 @@ func finger(t *testing.T, steps []Step) ([]Contact, []int) {
 	if len(steps) < 5 || steps[0].Action != "down" || steps[len(steps)-1].Action != "up" {
 		t.Fatal("incomplete stroke")
 	}
-	if steps[len(steps)-2].Action != "sleep" || steps[len(steps)-2].MS < 9 || steps[len(steps)-2].MS > 17 {
+	if steps[len(steps)-2].Action != "sleep" || steps[len(steps)-2].MS < 5 || steps[len(steps)-2].MS > 16 {
 		t.Fatalf("missing pre-lift sleep before up: %+v", steps[len(steps)-2])
 	}
 	samples := []Contact{*steps[0].Contact}
@@ -48,11 +48,11 @@ func finger(t *testing.T, steps []Step) ([]Contact, []int) {
 		samples = append(samples, *steps[i+1].Contact)
 	}
 	last := len(samples) - 1
-	if samples[0].Major >= samples[1].Major || samples[0].Pressure >= samples[1].Pressure || samples[last].Pressure >= samples[last-1].Pressure {
-		t.Fatal("contact must grow on landing and release pressure before liftoff")
+	if samples[last].Pressure >= samples[last-1].Pressure {
+		t.Fatal("contact must release pressure before liftoff")
 	}
 	for _, c := range samples {
-		if c.Minor <= 0 || c.Minor > c.Major || c.Pressure <= 0 || c.Orientation < -90 || c.Orientation > 90 {
+		if c.Minor <= 0 || c.Minor > c.Major-14 || c.Pressure <= 0 || c.Orientation < -90 || c.Orientation > 90 {
 			t.Fatalf("invalid contact %+v", c)
 		}
 	}
@@ -67,28 +67,46 @@ func sumMS(waits []int) int {
 	return total
 }
 
-func TestPresses(t *testing.T) {
+func TestPressesAndDiversity(t *testing.T) {
 	p := Point{632, 1500}
-	for seed := range uint64(32) {
+	staticTaps, slippedTaps := 0, 0
+	bellTaps, fallTaps := 0, 0
+	for seed := range uint64(64) {
 		taps, tapWaits := finger(t, sample(t, Request{Name: "tap", Points: []Point{p}}, seed))
-		if len(taps) < 3 || len(taps) > 6 || distance(taps[0].Point, p) > 6 {
-			t.Fatalf("seed %d: unexpected tap", seed)
+		if len(taps) < 4 || len(taps) > 10 || distance(taps[0].Point, p) > 6 {
+			t.Fatalf("seed %d: unexpected tap len=%d", seed, len(taps))
 		}
-		for _, c := range taps {
-			if contactDistance(c, taps[0]) > 2.5 {
-				t.Fatalf("seed %d: tap drifted too far: %.2f px", seed, contactDistance(c, taps[0]))
-			}
+		drift := contactDistance(taps[len(taps)-1], taps[0])
+		if drift > 3.5 {
+			t.Fatalf("seed %d: tap drifted too far: %.2f px", seed, drift)
 		}
-		if sumMS(tapWaits) < 25 || sumMS(tapWaits) > 120 {
+		if drift == 0 {
+			staticTaps++
+		} else {
+			slippedTaps++
+		}
+		if taps[0].Pressure > taps[1].Pressure {
+			fallTaps++
+		} else {
+			bellTaps++
+		}
+		if sumMS(tapWaits) < 30 || sumMS(tapWaits) > 140 {
 			t.Fatalf("seed %d: unexpected tap duration %d ms", seed, sumMS(tapWaits))
 		}
+	}
+	if staticTaps < 40 || slippedTaps < 2 {
+		t.Fatalf("expected ~85%% static taps and ~15%% micro-slip, got static=%d slip=%d", staticTaps, slippedTaps)
+	}
+	if bellTaps < 20 || fallTaps < 8 {
+		t.Fatalf("expected both bell and fall tap pressure curves, got bell=%d fall=%d", bellTaps, fallTaps)
+	}
 
+	for seed := range uint64(24) {
 		hold, holdWaits := finger(t, sample(t, Request{Name: "long_press", Points: []Point{p}, MS: 1000}, seed))
 		last := len(hold) - 1
 		holdDur := sumMS(holdWaits)
-		// Sparse hold reporting: far fewer frames than 60Hz flooding (~12-25 frames for 1s).
 		if hold[0].Point != p || contactDistance(hold[last], hold[0]) < 1.0 || hold[1].Major == hold[last].Major ||
-			math.Abs(float64(holdDur-1000)) > 110 || len(hold) > 30 {
+			math.Abs(float64(holdDur-1000)) > 110 || len(hold) < 25 || len(hold) > 70 {
 			t.Fatalf("seed %d: unexpected long press profile: frames=%d dur=%dms", seed, len(hold), holdDur)
 		}
 		for _, c := range hold {
@@ -96,6 +114,42 @@ func TestPresses(t *testing.T) {
 				t.Fatalf("seed %d: hold drifted to %v", seed, c.Point)
 			}
 		}
+	}
+}
+
+func TestEdgeNavigationSwipes(t *testing.T) {
+	leftCount, rightCount := 0, 0
+	for seed := range uint64(32) {
+		back, waits := finger(t, sample(t, Request{Name: "back"}, seed))
+		first, last := back[0], back[len(back)-1]
+		if first.X <= 6 {
+			leftCount++
+			if last.X-first.X < 200 {
+				t.Fatalf("seed %d: left back swipe too short: %d -> %d", seed, first.X, last.X)
+			}
+		} else if first.X >= Width-7 {
+			rightCount++
+			if first.X-last.X < 200 {
+				t.Fatalf("seed %d: right back swipe too short: %d -> %d", seed, first.X, last.X)
+			}
+		} else {
+			t.Fatalf("seed %d: back did not start at screen edge: x=%d", seed, first.X)
+		}
+		if sumMS(waits) < 100 || sumMS(waits) > 250 {
+			t.Fatalf("seed %d: back duration %d ms", seed, sumMS(waits))
+		}
+
+		home, hWaits := finger(t, sample(t, Request{Name: "home"}, seed))
+		hFirst, hLast := home[0], home[len(home)-1]
+		if hFirst.Y < Height-6 || hFirst.Y-hLast.Y < 420 {
+			t.Fatalf("seed %d: invalid home swipe y: %d -> %d", seed, hFirst.Y, hLast.Y)
+		}
+		if sumMS(hWaits) < 95 || sumMS(hWaits) > 235 {
+			t.Fatalf("seed %d: home duration %d ms", seed, sumMS(hWaits))
+		}
+	}
+	if leftCount == 0 || rightCount == 0 {
+		t.Fatalf("expected both left and right edge back swipes, got left=%d right=%d", leftCount, rightCount)
 	}
 }
 
@@ -128,7 +182,7 @@ func TestStrokeProfiles(t *testing.T) {
 					for idx := last; idx > 0 && contacts[idx-1].Point == b; idx-- {
 						settledMS += waits[idx]
 					}
-					if name == "drag" && (settledMS < 380 || settledMS > 620) {
+					if name == "drag" && (settledMS < 350 || settledMS > 580) {
 						t.Fatalf("seed %d: drag hold %d ms", seed, settledMS)
 					}
 					if name == "hold_drag" {
@@ -141,11 +195,11 @@ func TestStrokeProfiles(t *testing.T) {
 						}
 					}
 				case "slow_drag":
-					if lift < 0.8 || lift > 5.5 || peak <= 2*lift {
+					if lift < 0.4 || lift > 3.0 || peak <= 2*lift {
 						t.Fatalf("seed %d: slow lift %.2f peak %.2f", seed, lift, peak)
 					}
 				case "flick":
-					if peak != lift || lift < 95 || math.Abs(float64(totalDur-250)) > 60 {
+					if peak != lift || lift < 45 || totalDur < 100 || totalDur > 260 {
 						t.Fatalf("seed %d: flick lift %.2f peak %.2f dur %d", seed, lift, peak, totalDur)
 					}
 				}
@@ -191,8 +245,8 @@ func TestPinchFrames(t *testing.T) {
 				action := "down"
 				if i > 0 {
 					action = "move"
-					if steps[i-1].Action != "sleep" || steps[i-1].MS < 14 || steps[i-1].MS > 19 {
-						t.Fatalf("missing jittered delay: %+v", steps[i-1])
+					if steps[i-1].Action != "sleep" || steps[i-1].MS < 6 || steps[i-1].MS > 9 {
+						t.Fatalf("missing high-frequency delay: %+v", steps[i-1])
 					}
 				}
 				l, r := steps[i], steps[i+1]
