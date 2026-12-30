@@ -249,3 +249,27 @@ func TestScreenshotOutputs(t *testing.T) {
 		}
 	}
 }
+
+func TestRiyueCLI(t *testing.T) {
+	dir := t.TempDir()
+	before := filepath.Join(dir, "before.png")
+	if err := os.WriteFile(before, []byte("ref"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"type_riyue", before, filepath.Join(dir, "after.png"), "--stdin"}
+	c, _ := lookup(args[0])
+	r, err := parse(c, args[1:], strings.NewReader("甲 乙"))
+	if err != nil || string(r.Reference) != "ref" || r.Path != args[2] || r.Text != "甲 乙" {
+		t.Fatal(r, err)
+	}
+	for _, flags := range [][]string{nil, {"--rotation", "1"}} {
+		if !strings.Contains(cli(t, 2, "甲", append(flags, args...)...), "--rotation 0") {
+			t.Fatal(flags)
+		}
+	}
+	t.Setenv("NINJATAP_RIYUE_ZIP", before)
+	t.Setenv("NINJATAP_ENV_FILE", filepath.Join(dir, "absent"))
+	if !strings.Contains(cli(t, 1, "", "plan_riyue", "甲"), "SHA-256") {
+		t.Fatal("expected offline ZIP check")
+	}
+}

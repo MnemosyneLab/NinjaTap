@@ -88,17 +88,20 @@ type Result struct {
 	PNG     []byte               `json:"-"`
 	Preview *vision.Preview      `json:"preview,omitempty"`
 	*Display
+	InputTiming  *InputTiming     `json:"input_timing,omitempty"`
 	ScreenOn     *bool            `json:"screen_on,omitempty"`
 	ScreenBridge *bool            `json:"screen_bridge,omitempty"`
 	Path         string           `json:"path,omitempty"`
-	Elements []vision.Element `json:"elements,omitempty"`
-	Warning  string           `json:"warning,omitempty"`
-	Bytes    *int64           `json:"bytes,omitempty"`
+	Elements     []vision.Element `json:"elements,omitempty"`
+	Warning      string           `json:"warning,omitempty"`
+	Bytes        *int64           `json:"bytes,omitempty"`
 }
 
 func (s *Session) Call(ctx context.Context, r Request) (Result, error) {
 	var err error
 	switch r.Name {
+	case "plan_riyue", "type_riyue":
+		return s.input(ctx, r)
 	case "status":
 		type statusDetailer interface {
 			StatusDetail(context.Context) (phone.StatusDetail, error)

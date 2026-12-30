@@ -18,6 +18,7 @@ const instructions = `Control one paired HONOR DNY-NX9. Start with status to che
 Inspect the PNG directly by default. Enable ocr=true only when text coordinates are useful.
 Coordinates are pixels in the latest full frame, measured from the top left. For taps pass guard_frame from an uncropped screenshot to check the target before input. Stop and inspect a new frame on stale_frame.
 Use wait="stable" on gestures, back or home to return a changed and settled PNG, or wait="changed" for the first change. Optionally add expect_text and timeout_ms. A timeout returns the last observation if available. Never automatically repeat input. On rotation_changed or a timeout, take a new screenshot before proceeding. A timed-out action may already have happened.
+Prefer type_riyue for short Chinese text (one batch, up to 32 keys) on the configured keyboard. For long or mixed text prefer write_clipboard and paste. Verify the result before continuing.
 Use lock and unlock only when requested. Leave verification, permissions and terms to the user.
 Read the operating guide at ` + guideURI + "."
 
@@ -88,6 +89,13 @@ func newServer(call func(context.Context, session.Request) (session.Result, erro
 	add(t, "pinch", "Pinch or spread around (cx, cy). Gaps are finger distances in pixels. Keep both contacts on screen.", func(a pinchArgs) session.Request {
 		return session.Request{Gesture: gesture.Request{Points: []gesture.Point{{X: a.CX, Y: a.CY}}, StartGap: a.StartGap, EndGap: a.EndGap}}
 	})
+	add(t, "plan_riyue", "Preview first-candidate keys without touching the phone.", func(a clipboardArgs) session.Request { return session.Request{Text: a.Text} })
+	add(t, "type_riyue", "Short Chinese text in a focused, idle portrait Fcitx5 Rime (日) field. Use latest full frame_id. Inspect returned PNG for errors before continuing. Never retries or submits. For long or mixed text use write_clipboard and paste separately.", func(a struct {
+		Text       string `json:"text"`
+		GuardFrame string `json:"guard_frame"`
+	}) session.Request {
+		return session.Request{Text: a.Text, GuardFrame: a.GuardFrame, Remember: true}
+	})
 	add(t, "write_clipboard", "Replace the phone clipboard with text. Long-press the field and choose Paste separately.", func(a clipboardArgs) session.Request {
 		return session.Request{Text: a.Text}
 	})
@@ -135,7 +143,7 @@ func frameResult(res session.Result) *mcp.CallToolResult {
 // Return raw text, including empty clipboard reads, without JSON string quoting.
 func add[T any](t tools, name, description string, decode func(T) session.Request) {
 	tool := &mcp.Tool{Name: name, Description: description}
-	if name == "status" || name == "read_clipboard" {
+	if name == "status" || name == "read_clipboard" || name == "plan_riyue" {
 		tool.Annotations = &mcp.ToolAnnotations{ReadOnlyHint: true}
 	}
 	mcp.AddTool(t.server, tool, func(ctx context.Context, _ *mcp.CallToolRequest, args T) (*mcp.CallToolResult, any, error) {
@@ -153,7 +161,7 @@ func add[T any](t tools, name, description string, decode func(T) session.Reques
 		if err != nil {
 			return nil, nil, err
 		}
-		if res.After != nil {
+		if res.After != nil || name == "type_riyue" {
 			return frameResult(res), nil, nil
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: res.Text}}}, nil, nil

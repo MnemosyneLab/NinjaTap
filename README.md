@@ -186,7 +186,7 @@ ln -s "$PWD/skills/ninjatap" "${CODEX_HOME:-$HOME/.codex}/skills/ninjatap"
 }
 ```
 
-MCP 提供同名的触控、导航、剪贴板和文件工具。`screenshot` 默认只返回全帧 PNG，也可以把这一帧写到绝对路径。传入 `ocr: true` 才会同时识别文字并返回其中心点。OCR 失败时仍返回 PNG 和错误提示。旧参数 `no_ocr: true`（关闭）和 `no_ocr: false`（开启）仍可用，但不能与 `ocr` 同时传入。整段文字用剪贴板再粘贴。选中一段可见文字用 `hold_drag`。连续几点用 `taps`，见 [操作这台手机](docs/operating.md)。
+MCP 提供同名的触控、导航、剪贴板和文件工具。`screenshot` 默认只返回全帧 PNG，也可以把这一帧写到绝对路径。传入 `ocr: true` 才会同时识别文字并返回其中心点。OCR 失败时仍返回 PNG 和错误提示。旧参数 `no_ocr: true`（关闭）和 `no_ocr: false`（开启）仍可用，但不能与 `ocr` 同时传入。短文本优先用输入法，长文本或中英数字混排优先用剪贴板再粘贴。参见[日月配置、CLI/MCP 与真机验收](docs/riyue.md)。选中一段可见文字用 `hold_drag`。连续几点用 `taps`，见 [操作这台手机](docs/operating.md)。
 
 MCP 的截图和动作后观察可传 `region`（含 `x`、`y`、`width`、`height`）、`width` 或 `ocr_only`。把最近一帧未裁剪图片的 `structuredContent.frame_id` 传给 `tap` 或 `tap_exact` 的 `guard_frame` 做点击前校验。手势、`back` 和 `home` 支持 `wait`、`timeout_ms`、`expect_text` 和 `screenshot`。`drag`、`slow_drag` 和 `flick` 另支持 `scroll` 和 `new_only`。同一 MCP 会话内，截图、手势、导航和锁屏控制互斥，重叠时返回 `device busy`。
 

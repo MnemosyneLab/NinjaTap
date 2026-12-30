@@ -40,6 +40,10 @@ func (s *Session) referenceImage(r Request) (image.Image, error) {
 	if r.TargetText != "" && strings.TrimSpace(r.TargetText) == "" {
 		return nil, errors.New("empty target text")
 	}
+	return s.fullReference(r)
+}
+
+func (s *Session) fullReference(r Request) (image.Image, error) {
 	raw := r.Reference
 	if r.GuardFrame != "" {
 		if raw != nil || s.reference.id != r.GuardFrame {
